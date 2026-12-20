@@ -247,6 +247,8 @@ await check('receipt uploads remain private to the owner and authorized order st
   assert.equal(upload.status, 200);
   const { url } = await upload.json();
   assert.match(url, /^\/api\/private-uploads\/member-/);
+  assert.match(url, /\/file$/);
+  assert.equal((await fetch(base + url.replace(/\/file$/, ''), { redirect: 'manual' })).status, 307);
   assert.equal((await fetch(base + url)).status, 401);
   assert.equal((await fetch(base + url, { headers: { 'X-Community-Token': other } })).status, 404);
   assert.equal((await fetch(base + url, { headers: { 'X-Admin-Token': editor } })).status, 404);

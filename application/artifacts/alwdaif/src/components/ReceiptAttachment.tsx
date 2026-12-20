@@ -41,7 +41,7 @@ export default function ReceiptAttachment({ url, admin = false, previewClassName
       const blobUrl = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = blobUrl;
-      link.download = `receipt.${url.split(".").at(-1)}`;
+      link.download = `receipt.${url.replace(/\/file$/, "").split(".").at(-1)}`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     } catch {

@@ -30,12 +30,20 @@ $sendUploadJson = static function (int $status, array $payload): void {
 $storedFilename = '[a-f0-9]{40}\.(?:jpg|png|webp|gif|pdf|txt|csv|zip|doc|docx|xls|xlsx)';
 $storedPath = '\d{4}/(?:0[1-9]|1[0-2])/' . $storedFilename;
 $publicRead = preg_match('#^/api/objects/uploads/(' . $storedPath . ')$#D', $uploadPath, $publicMatch) === 1;
-$privateRead = preg_match('#^/api/private-uploads/((?:member-[1-9][0-9]*|admin-(?:[1-9][0-9]*|bootstrap))/(' . $storedPath . '))$#D', $uploadPath, $privateMatch) === 1;
+$privateRead = preg_match('#^/api/private-uploads/((?:member-[1-9][0-9]*|admin-(?:[1-9][0-9]*|bootstrap))/' . $storedPath . ')(/file)?$#D', $uploadPath, $privateMatch) === 1;
 
 $isUploadWrite = ($uploadMethod === 'POST' && in_array($uploadPath, ['/api/admin/upload', '/api/media/upload', '/api/uploads/request-url'], true))
     || ($uploadMethod === 'PUT' && preg_match('#^/api/uploads/(?:local|r2)/[^/]+$#', $uploadPath));
 $isUploadRead = in_array($uploadMethod, ['GET', 'HEAD'], true) && ($publicRead || $privateRead);
 if (!$isUploadWrite && !$isUploadRead) return false;
+
+// The Cloudways static-file proxy can cache responses for paths ending in a file extension.
+// Only the extensionless private route can return file bytes.
+if ($privateRead && !isset($privateMatch[2])) {
+    header('Cache-Control: private, no-store');
+    header('Location: ' . $uploadPath . '/file', true, 307);
+    return true;
+}
 
 if ($isUploadWrite || $privateRead) {
     $header = (string) ($_SERVER['HTTP_X_ADMIN_TOKEN'] ?? $_SERVER['HTTP_AUTHORIZATION'] ?? '');
@@ -110,6 +118,7 @@ $storeUpload = static function (string $temporaryFile, int $size) use ($uploadRo
     }
     chmod($destination, $privateScope !== null ? 0600 : 0644);
     $url = ($privateScope !== null ? '/api/private-uploads/' : '/uploads/') . $relativeDirectory . '/' . $filename;
+    if ($privateScope !== null) $url .= '/file';
     return ['url' => $url, 'mime' => $mime, 'size' => $size];
 };
 
