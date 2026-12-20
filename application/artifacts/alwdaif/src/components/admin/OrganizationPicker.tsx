@@ -11,6 +11,7 @@ import MediaPicker from "@/components/admin/MediaPicker";
 import { useToast } from "@/hooks/use-toast";
 import type { Organization, OrganizationType } from "@shared/schema";
 import { cn } from "@/lib/utils";
+import { readAdminList } from "@/lib/adminAuth";
 
 interface OrganizationPickerProps {
   value: string;
@@ -38,14 +39,14 @@ export default function OrganizationPicker({ value, onChange }: OrganizationPick
   });
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const { data: organizations = [] } = useQuery<Organization[]>({
+  const { data: organizations = [], isError: organizationsFailed, isPending: organizationsLoading } = useQuery<Organization[]>({
     queryKey: ["/api/admin/organizations"],
-    queryFn: () => fetch("/api/admin/organizations", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/organizations", { credentials: "include" }).then(readAdminList<Organization>),
   });
 
   const { data: fetchedOrgTypes = [] } = useQuery<OrganizationType[]>({
     queryKey: ["/api/admin/organization-types"],
-    queryFn: () => fetch("/api/admin/organization-types", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/organization-types", { credentials: "include" }).then(readAdminList<OrganizationType>),
   });
 
   const orgTypes = fetchedOrgTypes.length > 0
@@ -74,14 +75,14 @@ export default function OrganizationPicker({ value, onChange }: OrganizationPick
     },
     onSuccess: (newOrg: Organization) => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/organizations"] });
-      onChange(newOrg.id.toString(), newOrg.name);
+      onChange(newOrg.id.toString(), newOrg.name, newOrg.type);
       setAddDialogOpen(false);
       setIsOpen(false);
       setSearchQuery("");
       resetForm();
       toast({ title: "تمت الإضافة", description: `تم إضافة "${newOrg.name}" وتحديدها` });
     },
-    onError: (err: any) => toast({ title: "الجهة موجودة", description: err?.message || "فشل في إضافة الجهة", variant: "destructive" }),
+    onError: (err: Error) => toast({ title: "فشل في إضافة الجهة", description: err.message, variant: "destructive" }),
   });
 
   const resetForm = () => setFormData({ name: "", logo: "", type: defaultType, description: "", website: "" });
@@ -118,7 +119,8 @@ export default function OrganizationPicker({ value, onChange }: OrganizationPick
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    createMutation.mutate(formData);
+    e.stopPropagation();
+    createMutation.mutate({ ...formData, type: formData.type || defaultType });
   };
 
   return (
@@ -126,6 +128,7 @@ export default function OrganizationPicker({ value, onChange }: OrganizationPick
       <div ref={containerRef} className="relative">
         <button
           type="button"
+          disabled={organizationsLoading || organizationsFailed}
           onClick={() => setIsOpen(!isOpen)}
           className={cn(
             "w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border transition-colors text-right",
@@ -136,7 +139,7 @@ export default function OrganizationPicker({ value, onChange }: OrganizationPick
           <div className="flex items-center gap-2 flex-1 min-w-0">
             <Building2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
             <span className={cn("truncate", !selectedOrg && "text-muted-foreground")}>
-              {selectedOrg ? selectedOrg.name : "-- اختر جهة --"}
+              {organizationsFailed ? "تعذّر تحميل الجهات" : organizationsLoading ? "جاري تحميل الجهات…" : selectedOrg?.name ?? "-- اختر جهة --"}
             </span>
           </div>
           <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", isOpen && "rotate-180")} />

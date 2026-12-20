@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/public-content-queries.php';
+require_once __DIR__ . '/auth-policy.php';
 
 /** Read-only MariaDB API used to validate parity before switching production routes. */
 
@@ -143,7 +144,8 @@ try {
         return true;
     }
     if ($route === '/announcements') {
-        $rows = $pdo->query("SELECT * FROM `announcements` WHERE `status` = 'published' ORDER BY `created_at` DESC")->fetchAll();
+        $member = alwdaifMemberIdentity($pdo, trim((string) ($_SERVER['HTTP_X_COMMUNITY_TOKEN'] ?? '')));
+        $rows = alwdaifVisibleAnnouncements($pdo, $member !== null);
         $respond(200, array_map($normalize, $rows));
         return true;
     }

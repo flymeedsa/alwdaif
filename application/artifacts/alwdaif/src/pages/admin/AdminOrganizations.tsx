@@ -1,5 +1,6 @@
 import { useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
+import { readAdminList } from "@/lib/adminAuth";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,17 +48,17 @@ export default function AdminOrganizations() {
   // ─── Queries ───────────────────────────────────────────────────
   const { data: organizations = [], isLoading } = useQuery<Organization[]>({
     queryKey: ["/api/admin/organizations"],
-    queryFn: () => fetch("/api/admin/organizations", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/organizations", { credentials: "include" }).then(readAdminList<Organization>),
   });
 
   const { data: orgTypes = [] } = useQuery<OrganizationType[]>({
     queryKey: ["/api/admin/organization-types"],
-    queryFn: () => fetch("/api/admin/organization-types", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/organization-types", { credentials: "include" }).then(readAdminList<OrganizationType>),
   });
 
   const { data: jobs = [] } = useQuery<any[]>({
     queryKey: ["/api/admin/jobs"],
-    queryFn: () => fetch("/api/admin/jobs", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/jobs", { credentials: "include" }).then(readAdminList<{ organizationId?: number | null }>),
   });
 
   // ─── Helpers ───────────────────────────────────────────────────

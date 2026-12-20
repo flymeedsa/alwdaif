@@ -27,6 +27,85 @@ await check('tampered admin token rejected',async()=>assert.equal((await request
 await check('editor can read jobs',async()=>assert.equal((await request('GET','/api/admin/jobs',undefined,editor)).status,200));
 await check('editor cannot read credential settings',async()=>assert.equal((await request('GET','/api/admin/site-settings',undefined,editor)).status,403));
 await check('editor cannot elevate role',async()=>assert.equal((await request('PATCH','/api/admin/admins/2',{role:'super'},editor)).status,403));
+await check('super_admin staff can administer jobs and save permissions', async () => {
+  const created = await request('POST', '/api/admin/admins', {
+    name: 'Test administrator', username: `full-admin-${suffix}`, password: 'Local-admin-test!', role: 'super_admin',
+  }, admin);
+  assert.equal(created.status, 201);
+  const path = `/api/admin/admins/${created.data.id}`;
+  const signedIn = await request('POST', '/api/admin/login', { email: created.data.username, password: 'Local-admin-test!' });
+  assert.equal(signedIn.status, 200);
+  const session = signedIn.data.token;
+  let job;
+  let organization;
+  try {
+    assert.equal((await request('GET', '/api/admin/me', undefined, session)).data.isSuperAdmin, true);
+    for (const resource of ['jobs', 'organizations', 'organization-types', 'results', 'blog', 'categories', 'admins', 'support/tickets', 'announcements', 'pages', 'seo', 'faq', 'media']) {
+      const loaded = await request('GET', `/api/admin/${resource}`, undefined, session);
+      assert.equal(loaded.status, 200, resource);
+      assert.ok(Array.isArray(loaded.data), resource);
+    }
+    assert.equal(typeof (await request('GET', '/api/admin/support/open-count', undefined, session)).data.openComplaints, 'number');
+    assert.equal(typeof (await request('GET', '/api/admin/analytics', undefined, session)).data.totalJobs, 'number');
+    assert.equal((await request('PATCH', `${path}/permissions`, { permissions: { jobs: { view: true } } }, editor)).status, 403);
+    const permissions = await request('PATCH', `${path}/permissions`, { permissions: { jobs: { view: true } }, name: 'Ignored' }, session);
+    assert.equal(permissions.status, 200);
+    assert.equal(permissions.data.name, 'Test administrator');
+    assert.deepEqual(JSON.parse(permissions.data.permissions), { jobs: { view: true } });
+    const org = await request('POST', '/api/admin/organizations', { name: `QA organization ${suffix}`, type: 'government' }, session);
+    assert.equal(org.status, 201);
+    organization = org.data.id;
+    const createdJob = await request('POST', '/api/admin/jobs', {
+      title: `QA published job ${suffix}`, company: org.data.name, organizationId: organization, category: 'civil', date: '2026-12-20',
+      description: '<p>QA job</p>', applyUrl: 'https://example.invalid/job', sourceUrl: 'https://example.invalid/source', linkType: 'url',
+      status: 'published', isFeatured: true, deadlineDate: '2099-12-31',
+    }, session);
+    assert.equal(createdJob.status, 201);
+    job = createdJob.data.id;
+    assert.ok((await request('GET', '/api/jobs')).data.some(row => row.id === job));
+    assert.ok((await request('GET', '/api/jobs/featured')).data.some(row => row.id === job));
+    assert.equal((await request('PUT', `/api/admin/jobs/${job}`, { title: 'QA job updated' }, session)).status, 200);
+    assert.equal((await request('GET', `/api/jobs/${job}`)).data.title, 'QA job updated');
+    assert.equal((await request('PUT', `/api/admin/jobs/${job}`, { status: 'draft' }, session)).status, 200);
+    assert.equal((await request('GET', `/api/jobs/${job}`)).status, 404);
+    const newPassword = 'Local-admin-test-updated!';
+    assert.equal((await request('POST', '/api/admin/change-password', { currentPassword: 'Wrong-password!', newPassword }, session)).status, 400);
+    assert.equal((await request('POST', '/api/admin/change-password', { currentPassword: 'Local-admin-test!', newPassword }, session)).status, 200);
+    assert.equal((await request('POST', '/api/admin/login', { email: created.data.username, password: newPassword })).status, 200);
+    assert.equal((await request('GET', '/api/admin/profile', undefined, session)).data.name, created.data.name);
+  } finally {
+    if (job) await request('DELETE', `/api/admin/jobs/${job}`, undefined, admin);
+    if (organization) await request('DELETE', `/api/admin/organizations/${organization}`, undefined, admin);
+    assert.equal((await request('DELETE', path, undefined, admin)).data.success, true);
+  }
+});
+await check('homepage settings are reflected in the public API and maintenance mode preserves admin access', async () => {
+  const initial = await request('GET', '/api/admin/homepage-settings', undefined, admin);
+  assert.equal(initial.status, 200);
+  const settings = { ...(initial.data ?? (await request('GET', '/api/homepage-settings')).data) };
+  settings.hero = { ...settings.hero, title: 'اختبار حفظ العنوان' };
+  assert.equal((await request('POST', '/api/admin/homepage-settings', settings, admin)).status, 200);
+  assert.equal((await request('GET', '/api/homepage-settings')).data.hero.title, settings.hero.title);
+  const state = await request('GET', '/api/admin/site-settings', undefined, admin);
+  assert.equal(state.status, 200);
+  try {
+    const active = await request('PUT', '/api/admin/site-settings', { maintenanceMode: true, maintenanceMessage: 'وضع صيانة تجريبي' }, admin);
+    assert.equal(active.status, 200);
+    assert.equal((await fetch(base + '/')).status, 503);
+    assert.equal((await fetch(base + '/admin')).status, 200);
+  } finally {
+    assert.equal((await request('PUT', '/api/admin/site-settings', state.data, admin)).status, 200);
+    if (initial.data) await request('POST', '/api/admin/homepage-settings', initial.data, admin);
+  }
+});
+await check('weekly generation and replacement publish a single summary for the day', async () => {
+  const generated = await request('POST', '/api/admin/weekly-summary/generate', { replace: true }, admin);
+  assert.ok([200, 201].includes(generated.status));
+  const id = generated.data.id;
+  assert.equal((await request('GET', '/api/weekly-summary/latest')).data.id, id);
+  assert.equal((await request('POST', '/api/admin/weekly-summary/generate', { replace: false }, admin)).status, 409);
+  assert.equal((await request('POST', '/api/admin/weekly-summary/generate', { replace: true }, admin)).data.id, id);
+});
 await check('staff creation and password updates allow login by username', async () => {
   const username = `dot-${suffix}`;
   const password = 'Staff-fixture-initial!';
@@ -70,12 +149,39 @@ if(blogId){
   await check('public reads published blog',async()=>assert.equal((await request('GET',`/api/blog/${blogId}`)).status,200));
   await check('editor cannot silently edit published content',async()=>assert.equal((await request('PATCH',`/api/admin/blog/${blogId}`,{title:'must reject'},editor)).status,403));
  await check('QA alias delete remains recoverable',async()=>{assert.equal((await request('DELETE',`/api/_cloudways/admin/blog/${blogId}`,undefined,admin)).status,200);const r=await request('GET',`/api/admin/blog/${blogId}`,undefined,admin);assert.equal(r.status,200);assert.ok(r.data.trashedAt)});
+ await check('blog restore returns the article to a private draft', async () => {
+  assert.equal((await request('POST', `/api/admin/trash/blogs/${blogId}/restore`, {}, admin)).status, 200);
+  const restored = await request('GET', `/api/admin/blog/${blogId}`, undefined, admin);
+  assert.equal(restored.data.status, 'draft');
+  assert.equal(restored.data.trashedAt, null);
+  assert.equal((await request('GET', `/api/blog/${blogId}`)).status, 404);
+ });
 }
 await check('update absent job returns 404, not 500',async()=>assert.equal((await request('PATCH','/api/admin/jobs/999999',{title:'QA absent'},admin)).status,404));
 await check('invalid calendar expiry is rejected',async()=>assert.equal((await request('POST','/api/admin/jobs',{title:'QA invalid date',company:'QA',date:'2026-09-06',category:'civil',applyUrl:'https://example.invalid',sourceUrl:'https://example.invalid',deadlineDate:'2026-02-31'},admin)).status,400));
 let member;
 await check('register synthetic member',async()=>{const r=await request('POST','/api/community/register',{username:'qa'+suffix,email:'qa'+suffix+'@example.invalid',displayName:'عضو اختبار',phone:'0500000000',password:'Readiness-test-2026!'});assert.equal(r.status,201);member=r.data.token;assert.ok(member)});
 if(member){
+ await check('member announcements follow publication and audience and produce one notification', async () => {
+  const created = await request('POST', '/api/admin/announcements', { title: `QA announcement ${suffix}`, body: 'QA', targetAudience: 'members', status: 'draft' }, admin);
+  assert.equal(created.status, 201);
+  const id = created.data.id;
+  const path = `/api/admin/announcements/${id}`;
+  try {
+    assert.equal((await request('GET', `/api/announcements/${id}`, undefined, member, true)).status, 404);
+    for (const title of [created.data.title, 'QA updated announcement']) {
+      assert.equal((await request('PUT', path, { status: 'active', title }, admin)).status, 200);
+    }
+    assert.equal((await request('GET', `/api/announcements/${id}`)).status, 404);
+    assert.equal((await request('GET', `/api/announcements/${id}`, undefined, member, true)).data.title, 'QA updated announcement');
+    assert.ok((await request('GET', '/api/announcements', undefined, member, true)).data.some(row => row.id === id));
+    const notifications = await request('GET', '/api/community/notifications', undefined, member, true);
+    assert.equal(notifications.data.filter(row => row.type === 'announcement' && row.postId === id).length, 1);
+    assert.equal((await request('GET', '/api/admin/announcements/read-stats', undefined, admin)).data[id].readCount, 0);
+  } finally {
+    await request('DELETE', path, undefined, admin);
+  }
+ });
  await check('order price and product name are authoritative server data',async()=>{
   const slug='qa-service-'+suffix;
   const service=await request('POST','/api/admin/services',{slug,title:'QA canonical service',price:150,isActive:true},admin);assert.equal(service.status,201);

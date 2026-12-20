@@ -1,6 +1,6 @@
 import AdminLayout from "@/components/admin/AdminLayout";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { adminFetch } from "@/lib/adminAuth";
+import { adminFetch, readAdminList } from "@/lib/adminAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -47,7 +47,7 @@ export default function AdminAnnouncements() {
 
   const { data: items = [], isLoading } = useQuery<Announcement[]>({
     queryKey: ["/api/admin/announcements"],
-    queryFn: () => adminFetch("/api/admin/announcements").then(r => r.json()),
+    queryFn: () => adminFetch("/api/admin/announcements").then(readAdminList<Announcement>),
   });
 
   const { data: readStats = {} } = useQuery<Record<number, { total: number; readCount: number }>>({

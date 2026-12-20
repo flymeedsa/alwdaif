@@ -28,7 +28,7 @@ import {
   Search, Archive, CheckCircle2, Eye, EyeOff, Calendar, Building2,
 } from "lucide-react";
 import { Link } from "wouter";
-import { adminFetch } from "@/lib/adminAuth";
+import { adminFetch, readAdminList } from "@/lib/adminAuth";
 import type { Result } from "@shared/schema";
 
 const RESULT_TYPES = ["تعيين", "قبول", "تجنيد", "توظيف", "ترشيح", "اختبار", "مقابلة"];
@@ -143,7 +143,7 @@ export default function AdminResultsHub() {
     queryFn: async () => {
       const url = statusFilter === "all" ? "/api/admin/results" : `/api/admin/results?status=${statusFilter}`;
       const res = await adminFetch(url);
-      return res.json();
+      return readAdminList<Result>(res);
     },
   });
 

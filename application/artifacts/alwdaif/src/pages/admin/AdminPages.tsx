@@ -2,6 +2,7 @@ import { useState } from "react";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { Link } from "wouter";
 import AdminLayout from "@/components/admin/AdminLayout";
+import { readAdminList } from "@/lib/adminAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,7 +49,7 @@ export default function AdminPages() {
 
   const { data: pages = [], isLoading } = useQuery<Page[]>({
     queryKey: ["/api/admin/pages"],
-    queryFn: () => fetch("/api/admin/pages", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/pages", { credentials: "include" }).then(readAdminList<Page>),
   });
 
   const createMutation = useMutation({

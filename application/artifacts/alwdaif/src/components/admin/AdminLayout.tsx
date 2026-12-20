@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { adminFetch, clearAdminToken } from "@/lib/adminAuth";
+import { adminFetch, clearAdminToken, isSuperAdminRole } from "@/lib/adminAuth";
 import { Link, useLocation } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
@@ -181,12 +181,11 @@ export default function AdminLayout({ children, title }: AdminLayoutProps) {
   });
 
   // Filter menu items based on permissions
-  const menuItems = (() => {
-    if (!meData) return ALL_MENU_ITEMS;
-    if (meData.isSuperAdmin || meData.role === "super" || !meData.permissions) return ALL_MENU_ITEMS;
-    const moduleAccess = parseMenuPermissions(meData.permissions);
-    return ALL_MENU_ITEMS.filter(item => moduleAccess[item.moduleKey] !== false || Object.keys(moduleAccess).length === 0);
-  })();
+  const isSuperAdmin = meData?.isSuperAdmin === true || isSuperAdminRole(meData?.role);
+  const moduleAccess = parseMenuPermissions(meData?.permissions);
+  const menuItems = isSuperAdmin ? ALL_MENU_ITEMS : ALL_MENU_ITEMS.filter(
+    item => item.moduleKey !== "staff" && moduleAccess[item.moduleKey] === true,
+  );
 
   const { data: ordersData } = useQuery({
     queryKey: ["/api/admin/service-orders"],
@@ -195,7 +194,7 @@ export default function AdminLayout({ children, title }: AdminLayoutProps) {
       if (!res.ok) return [];
       return res.json();
     },
-    enabled: isAdmin,
+    enabled: isAdmin && FEATURE_FLAGS.services && (isSuperAdmin || moduleAccess.store === true),
     refetchInterval: 30000,
   });
 
@@ -206,7 +205,7 @@ export default function AdminLayout({ children, title }: AdminLayoutProps) {
       if (!res.ok) return [];
       return res.json();
     },
-    enabled: isAdmin,
+    enabled: isAdmin && FEATURE_FLAGS.services && (isSuperAdmin || moduleAccess.store === true),
     refetchInterval: 30000,
   });
 
@@ -217,7 +216,7 @@ export default function AdminLayout({ children, title }: AdminLayoutProps) {
       if (!res.ok) return { openComplaints: 0, totalOpen: 0 };
       return res.json();
     },
-    enabled: isAdmin,
+    enabled: isAdmin && (isSuperAdmin || moduleAccess.support === true),
     refetchInterval: 30000,
   });
 

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
+import { readAdminList } from "@/lib/adminAuth";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -43,12 +44,12 @@ export default function AdminWeeklySummary() {
 
   const { data: subscribers = [], isLoading: loadingSubscribers } = useQuery<Subscriber[]>({
     queryKey: ["/api/admin/weekly-summary/subscribers"],
-    queryFn: () => fetch("/api/admin/weekly-summary/subscribers", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/weekly-summary/subscribers", { credentials: "include" }).then(readAdminList<Subscriber>),
   });
 
   const { data: summaries = [], isLoading: loadingSummaries } = useQuery<WeeklySummary[]>({
     queryKey: ["/api/weekly-summary/all"],
-    queryFn: () => fetch("/api/weekly-summary/all").then(r => r.json()),
+    queryFn: () => fetch("/api/weekly-summary/all").then(readAdminList<WeeklySummary>),
   });
 
   const generateMutation = useMutation<any, Error, boolean>({

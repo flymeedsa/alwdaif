@@ -42,7 +42,7 @@ export default function DashboardAnnouncementView() {
   const { data: item, isLoading } = useQuery<Announcement>({
     queryKey: ["/api/announcements", id],
     queryFn: async () => {
-      const res = await fetch(`/api/announcements/${id}`, { credentials: "include" });
+      const res = await apiRequest("GET", `/api/announcements/${id}`);
       if (!res.ok) throw new Error("Not found");
       return res.json();
     },

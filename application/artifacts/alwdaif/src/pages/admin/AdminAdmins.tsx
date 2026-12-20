@@ -12,6 +12,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import type { Admin } from "@shared/schema";
+import { isSuperAdminRole, readAdminList } from "@/lib/adminAuth";
 
 type StaffAdmin = Omit<Admin, "password"> & { hasPassword?: boolean };
 
@@ -35,8 +36,7 @@ export default function AdminAdmins() {
     queryKey: ["/api/admin/admins"],
     queryFn: async () => {
       const r = await fetch("/api/admin/admins", { credentials: "include" });
-      const data = await r.json();
-      return Array.isArray(data) ? data : [];
+      return readAdminList<StaffAdmin>(r);
     },
   });
 
@@ -105,7 +105,7 @@ export default function AdminAdmins() {
       username: (admin as any).username || "",
       email: admin.email || "",
       password: "",
-      role: admin.role,
+      role: isSuperAdminRole(admin.role) ? "super_admin" : admin.role,
       isActive: admin.isActive ?? true,
     });
     setIsDialogOpen(true);
@@ -320,7 +320,7 @@ export default function AdminAdmins() {
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {admins.map((admin) => {
-              const role = roles.find((r) => r.value === admin.role);
+              const role = roles.find((r) => r.value === (isSuperAdminRole(admin.role) ? "super_admin" : admin.role));
               const hasLogin = admin.hasPassword === true;
               return (
                 <Card key={admin.id} className="bg-card border-border hover:border-primary/30 transition-all">

@@ -45,8 +45,6 @@ $resourceMap = [
     'member-credits' => 'job_application_credits',
     'job-credits' => 'job_application_credits',
     'credit-adjustments' => 'credit_adjustments',
-    'site-settings' => 'site_settings',
-    'settings' => 'site_settings',
     'weekly-summary/subscribers' => 'weekly_subscriptions',
 ];
 $relative = substr($contentPath, strlen($contentPrefix));
@@ -58,6 +56,7 @@ if (isset($parts[1]) && isset($resourceMap[$resource . '/' . $parts[1]])) {
     $idPartIndex = 2;
 }
 if (!isset($resourceMap[$resource])) return false;
+if ($resource === 'announcements' && ($parts[1] ?? '') === 'read-stats') return false;
 $statusAction = $resource === 'employer-jobs'
     && isset($parts[1], $parts[2])
     && ctype_digit($parts[1])
@@ -66,7 +65,9 @@ $supportAction = $resource === 'support/tickets'
     && isset($parts[2], $parts[3])
     && ctype_digit($parts[2])
     && in_array($parts[3], ['reply', 'status'], true);
-if (count($parts) > $idPartIndex + 1 && !$statusAction && !$supportAction) return false;
+$staffPermissionsAction = $resource === 'admins'
+    && count($parts) === 3 && ctype_digit($parts[1]) && $parts[2] === 'permissions';
+if (count($parts) > $idPartIndex + 1 && !$statusAction && !$supportAction && !$staffPermissionsAction) return false;
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -121,6 +122,11 @@ try {
     foreach ($pdo->query('SHOW COLUMNS FROM `' . $table . '`')->fetchAll() as $column) $columns[(string) $column['Field']] = true;
     $id = isset($parts[$idPartIndex]) && ctype_digit($parts[$idPartIndex]) ? (int) $parts[$idPartIndex] : null;
     $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+
+    if ($staffPermissionsAction && $method !== 'PATCH') {
+        $sendContentJson(405, ['message' => 'Method not allowed']);
+        return true;
+    }
 
     // Support tickets have a nested conversation API rather than the simple
     // single-row CRUD shape used by other admin resources.
@@ -219,6 +225,7 @@ try {
     if (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
         $body = json_decode(file_get_contents('php://input') ?: '{}', true);
         if (!is_array($body)) { $sendContentJson(400, ['message' => 'Invalid JSON']); return true; }
+        if ($staffPermissionsAction) $body = array_intersect_key($body, ['role' => true, 'permissions' => true]);
         if ($resource === 'admins') {
             $password = $body['password'] ?? '';
             if (!is_string($password)) throw new InvalidArgumentException('كلمة المرور غير صالحة');
@@ -236,12 +243,18 @@ try {
             $column = $snake((string) $key);
             if ($key !== $column && $key !== $camel($column)) { $sendContentJson(400, ['message'=>'Invalid field name']); return true; }
             if ($column === 'id' || !isset($columns[$column])) continue;
-            if ($column === 'deadline_date') $value = alwdaifDeadlineMillis($value);
+            if ($column === 'deadline_date' || ($resource === 'announcements' && in_array($column, ['start_date', 'end_date'], true))) {
+                $value = alwdaifDeadlineMillis($value);
+            }
             if (is_bool($value)) $value = $value ? 1 : 0;
             if (is_array($value) || is_object($value)) $value = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $values[$column] = $value;
         }
         $now = (int) floor(microtime(true) * 1000);
+        if (isset($columns['trashed_at'], $values['status']) && in_array($resource, ['jobs', 'blog', 'results', 'pages'], true)) {
+            if ($values['status'] === 'trash') $values['trashed_at'] = $now;
+            if (in_array($values['status'], ['draft', 'published'], true)) $values['trashed_at'] = null;
+        }
         if ($resource === 'admins' && ($values['user_id'] ?? '') === '') {
             unset($values['user_id']);
             if ($method === 'POST') $values['user_id'] = 'admin_' . bin2hex(random_bytes(16));
@@ -249,6 +262,8 @@ try {
         if (isset($columns['updated_at'])) $values['updated_at'] = $now;
         if ($method === 'POST' && isset($columns['created_at']) && !isset($values['created_at'])) $values['created_at'] = $now;
         if (!$values) { $sendContentJson(400, ['message' => 'No valid fields']); return true; }
+
+        if ($resource === 'announcements' && ($method === 'POST' || $id !== null)) $pdo->beginTransaction();
 
         if ($method === 'POST') {
             $names = array_keys($values);
@@ -263,7 +278,22 @@ try {
         }
         $statement = $pdo->prepare('SELECT * FROM `' . $table . '` WHERE `id` = ? LIMIT 1');
         $statement->execute([$id]); $row = $statement->fetch();
-        if (!$row) { $sendContentJson(404, ['message' => 'Not found']); return true; }
+        if (!$row) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            $sendContentJson(404, ['message' => 'Not found']);
+            return true;
+        }
+        if ($resource === 'announcements') {
+            if (in_array($row['status'], ['active', 'published'], true)
+                && ($row['start_date'] === null || $row['start_date'] <= $now)
+                && ($row['end_date'] === null || $row['end_date'] >= $now)) {
+                $notify = $pdo->prepare("INSERT INTO `community_notifications` (`member_id`, `actor_id`, `type`, `post_id`, `message`, `link`, `is_read`, `created_at`)
+                    SELECT m.`id`, 0, 'announcement', ?, ?, ?, 0, ? FROM `community_members` m WHERE m.`is_banned` = 0
+                    AND NOT EXISTS (SELECT 1 FROM `community_notifications` n WHERE n.`member_id` = m.`id` AND n.`post_id` = ? AND n.`type` = 'announcement')");
+                $notify->execute([$id, $row['title'], '/dashboard/announcements/' . $id, $now, $id]);
+            }
+            $pdo->commit();
+        }
         $sendContentJson($method === 'POST' ? 201 : 200, $normalizeContentRow($row));
         return true;
     }

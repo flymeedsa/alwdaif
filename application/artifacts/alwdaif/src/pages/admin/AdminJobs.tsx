@@ -14,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import type { Job } from "@shared/schema";
 import { cn } from "@/lib/utils";
 import { isJobClosed } from "@/lib/jobUtils";
-import { adminFetch } from "@/lib/adminAuth";
+import { adminFetch, readAdminList } from "@/lib/adminAuth";
 
 const PAGE_SIZE = 20;
 
@@ -27,7 +27,7 @@ export default function AdminJobs() {
 
   const { data: jobs = [], isLoading } = useQuery<Job[]>({
     queryKey: ["/api/admin/jobs"],
-    queryFn: () => fetch("/api/admin/jobs", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/jobs", { credentials: "include" }).then(readAdminList<Job>),
   });
 
   const updateMutation = useMutation({
@@ -49,7 +49,7 @@ export default function AdminJobs() {
         .then(r => { if (!r.ok) throw new Error(); }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/jobs"] });
-      toast({ title: "تم الحذف", description: "تم حذف الوظيفة نهائياً" });
+      toast({ title: "تم النقل إلى المهملات" });
     },
     onError: () => toast({ title: "خطأ", description: "فشل في حذف الوظيفة", variant: "destructive" }),
   });

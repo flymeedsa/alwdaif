@@ -22,6 +22,9 @@ $base64UrlEncode = static function (string $value): string {
 $base64UrlDecode = static function (string $value): string {
     return (string) base64_decode(strtr($value, '-_', '+/'), true);
 };
+$verifyBootstrapPassword = static function (string $password, string $stored): bool {
+    return $stored !== '' && (password_get_info($stored)['algo'] !== null ? password_verify($password, $stored) : hash_equals($stored, $password));
+};
 
 try {
     $config = require dirname(__DIR__) . '/private_html/alwdaif-migration-config.php';
@@ -81,7 +84,7 @@ try {
             foreach ($settingsStatement->fetchAll() as $setting) $settings[$setting['key']] = (string) $setting['value'];
             $valid = isset($settings['ADMIN_EMAIL'], $settings['ADMIN_PASSWORD'])
                 && hash_equals(strtolower($settings['ADMIN_EMAIL']), strtolower($email))
-                && hash_equals($settings['ADMIN_PASSWORD'], $password);
+                && $verifyBootstrapPassword($password, $settings['ADMIN_PASSWORD']);
         }
         if (!$valid) {
             $attempts[] = time();
@@ -97,6 +100,84 @@ try {
 
     if ($route === '/check-auth' && $method === 'GET') {
         $adminJson(200, ['isAdmin' => alwdaifAdminIdentity($pdo, $config, (string) ($_SERVER['HTTP_X_ADMIN_TOKEN'] ?? $_SERVER['HTTP_AUTHORIZATION'] ?? '')) !== null]);
+        return true;
+    }
+    if (($route === '/profile' && in_array($method, ['GET', 'POST'], true)) || ($route === '/change-password' && $method === 'POST')) {
+        $identity = alwdaifAdminIdentity($pdo, $config, (string) ($_SERVER['HTTP_X_ADMIN_TOKEN'] ?? $_SERVER['HTTP_AUTHORIZATION'] ?? ''));
+        if (!$identity) {
+            $adminJson(401, ['message' => 'Unauthorized']);
+            return true;
+        }
+        $id = $identity['id'];
+        $profileKey = $id === null ? 'ADMIN_PROFILE' : 'ADMIN_PROFILE_' . $id;
+        $readSetting = $pdo->prepare('SELECT `value` FROM `site_settings` WHERE `key` = ?');
+        $getSetting = static function (string $key) use ($readSetting): string {
+            $readSetting->execute([$key]);
+            return (string) $readSetting->fetchColumn();
+        };
+        $account = $pdo->prepare('SELECT `name`, `email`, `password` FROM `admins` WHERE `id` = ? AND `is_active` = 1');
+        if ($id !== null) $account->execute([$id]);
+        $staff = $id !== null ? $account->fetch() : null;
+        if ($id !== null && !$staff) {
+            $adminJson(401, ['message' => 'Unauthorized']);
+            return true;
+        }
+        if ($route === '/profile' && $method === 'GET') {
+            $details = json_decode($getSetting($profileKey), true) ?? [];
+            $adminJson(200, [
+                'name' => $details['name'] ?? ($staff['name'] ?? ($getSetting('ADMIN_NAME') ?: 'مشرف')),
+                'email' => $staff ? ($staff['email'] ?? '') : $getSetting('ADMIN_EMAIL'),
+                'avatar' => $details['avatar'] ?? ($staff ? '' : $getSetting('ADMIN_AVATAR')),
+                'location' => $details['location'] ?? ($staff ? '' : $getSetting('ADMIN_LOCATION')),
+                'bio' => $details['bio'] ?? ($staff ? '' : $getSetting('ADMIN_BIO')),
+                'website' => $details['website'] ?? ($staff ? '' : $getSetting('ADMIN_WEBSITE')),
+            ]);
+            return true;
+        }
+        $body = json_decode(file_get_contents('php://input') ?: '{}', true);
+        $now = (int) floor(microtime(true) * 1000);
+        if ($route === '/profile') {
+            $details = [];
+            foreach (['name' => 200, 'avatar' => 2048, 'location' => 240, 'bio' => 4000, 'website' => 2048] as $key => $limit) {
+                $value = $body[$key] ?? '';
+                if (!is_string($value) || strlen($value) > $limit || ($key === 'name' && trim($value) === '')) {
+                    $adminJson(400, ['message' => 'بيانات الملف الشخصي غير صالحة']);
+                    return true;
+                }
+                $value = trim($value);
+                if (in_array($key, ['website', 'avatar'], true) && $value !== '' && !preg_match('#^https?://#i', $value)
+                    && !($key === 'avatar' && str_starts_with($value, '/uploads/'))) {
+                    $adminJson(400, ['message' => 'أدخل رابطاً صالحاً يبدأ بـ https://']);
+                    return true;
+                }
+                $details[$key] = $value;
+            }
+            $statement = $pdo->prepare('INSERT INTO `site_settings` (`key`,`value`,`updated_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`), `updated_at` = VALUES(`updated_at`)');
+            $statement->execute([$profileKey, json_encode($details, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $now]);
+        } else {
+            $current = $body['currentPassword'] ?? '';
+            $next = $body['newPassword'] ?? '';
+            if (!is_string($current) || !is_string($next) || preg_match('/^.{8,}$/us', $next) !== 1 || strlen($next) > 72 || str_contains($next, "\0")) {
+                $adminJson(400, ['message' => 'أدخل كلمة مرور من 8 أحرف على الأقل وبحد أقصى 72 بايت']);
+                return true;
+            }
+            $old = $id === null ? $getSetting('ADMIN_PASSWORD') : (string) $staff['password'];
+            $valid = $id === null ? $verifyBootstrapPassword($current, $old) : password_verify($current, $old);
+            if (!$valid) {
+                $adminJson(400, ['message' => 'كلمة المرور الحالية غير صحيحة']);
+                return true;
+            }
+            $statement = $id === null
+                ? $pdo->prepare("UPDATE `site_settings` SET `value` = ?, `updated_at` = ? WHERE `key` = 'ADMIN_PASSWORD' AND BINARY `value` = ?")
+                : $pdo->prepare('UPDATE `admins` SET `password` = ?, `updated_at` = ? WHERE `id` = ? AND BINARY `password` = ? AND `is_active` = 1');
+            $hash = password_hash($next, PASSWORD_BCRYPT);
+            $statement->execute($id === null ? [$hash, $now, $old] : [$hash, $now, $id, $old]);
+            if ($statement->rowCount() !== 1) {
+                $adminJson(409, ['message' => 'تغيّرت كلمة المرور. حاول مجدداً']);
+                return true;
+            }
+        }
+        $adminJson(200, ['success' => true]);
         return true;
     }
     if ($route === '/me' && $method === 'GET') {
@@ -115,7 +196,7 @@ try {
             $adminJson(401, ['message' => 'Unauthorized']);
             return true;
         }
-        $adminJson(200, ['role' => $admin['role'], 'permissions' => $admin['permissions'], 'isSuperAdmin' => false, 'name' => $admin['name']]);
+        $adminJson(200, ['role' => $admin['role'], 'permissions' => $admin['permissions'], 'isSuperAdmin' => alwdaifIsSuperAdmin($admin['role']), 'name' => $admin['name']]);
         return true;
     }
     if ($route === '/logout' && $method === 'POST') {

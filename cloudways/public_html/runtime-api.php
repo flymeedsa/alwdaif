@@ -49,6 +49,151 @@ try {
         : [];
     if (!is_array($body)) $body = [];
 
+    if (in_array($runtimePath, ['/api/homepage-settings', '/api/admin/homepage-settings', '/api/admin/site-settings'], true)) {
+        $homepageSettings = $runtimePath !== '/api/admin/site-settings';
+        $readSetting = $runtimePdo->prepare('SELECT `value` FROM `site_settings` WHERE `key` = ?');
+        if ($runtimeMethod === 'GET') {
+            if ($homepageSettings) {
+                $readSetting->execute(['HOMEPAGE_SETTINGS']);
+                $value = $readSetting->fetchColumn();
+                if ($value === false && $runtimePath === '/api/homepage-settings') return false;
+                $runtimeJson(200, $value === false ? null : json_decode((string) $value, true));
+            } else {
+                $readSetting->execute(['maintenanceMode']);
+                $mode = $readSetting->fetchColumn() === 'true';
+                $readSetting->execute(['maintenanceMessage']);
+                $runtimeJson(200, ['maintenanceMode' => $mode, 'maintenanceMessage' => (string) $readSetting->fetchColumn()]);
+            }
+            return true;
+        }
+        if ($runtimePath === '/api/admin/homepage-settings' && $runtimeMethod === 'POST') {
+            foreach (['sections', 'hero', 'latest_jobs', 'featured'] as $section) {
+                if (!is_array($body[$section] ?? null)) {
+                    $runtimeJson(400, ['message' => 'إعدادات الصفحة الرئيسية غير صالحة']);
+                    return true;
+                }
+            }
+            $settings = ['HOMEPAGE_SETTINGS' => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+        } elseif ($runtimePath === '/api/admin/site-settings' && $runtimeMethod === 'PUT') {
+            if (!is_bool($body['maintenanceMode'] ?? null) || !is_string($body['maintenanceMessage'] ?? null)) {
+                $runtimeJson(400, ['message' => 'إعدادات الصيانة غير صالحة']);
+                return true;
+            }
+            $settings = ['maintenanceMode' => $body['maintenanceMode'] ? 'true' : 'false', 'maintenanceMessage' => trim($body['maintenanceMessage'])];
+        } else {
+            $runtimeJson(405, ['message' => 'Method not allowed']);
+            return true;
+        }
+        $saveSetting = $runtimePdo->prepare('INSERT INTO `site_settings` (`key`, `value`, `updated_at`) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`), `updated_at` = VALUES(`updated_at`)');
+        $runtimePdo->beginTransaction();
+        foreach ($settings as $key => $value) $saveSetting->execute([$key, $value, $now]);
+        $runtimePdo->commit();
+        $runtimeJson(200, ['success' => true]);
+        return true;
+    }
+
+    if ($runtimePath === '/api/admin/support/open-count' && $runtimeMethod === 'GET') {
+        $counts = $runtimePdo->query("SELECT COUNT(CASE WHEN `type` = 'complaint' AND `status` <> 'closed' THEN 1 END) AS openComplaints, COUNT(CASE WHEN `status` = 'open' THEN 1 END) AS totalOpen FROM `support_tickets`")->fetch();
+        $runtimeJson(200, array_map('intval', $counts));
+        return true;
+    }
+
+    if ($runtimePath === '/api/admin/announcements/read-stats' && $runtimeMethod === 'GET') {
+        $total = (int) $runtimePdo->query('SELECT COUNT(*) FROM `community_members` WHERE `is_banned` = 0')->fetchColumn();
+        $reads = $runtimePdo->query("SELECT `post_id`, COUNT(*) FROM `community_notifications` WHERE `type` = 'announcement' AND `is_read` = 1 GROUP BY `post_id`")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $stats = [];
+        foreach ($runtimePdo->query('SELECT `id` FROM `announcements`')->fetchAll(PDO::FETCH_COLUMN) as $id) {
+            $stats[$id] = ['total' => $total, 'readCount' => (int) ($reads[$id] ?? 0)];
+        }
+        $runtimeJson(200, (object) $stats);
+        return true;
+    }
+
+    if ($runtimeMethod === 'POST' && preg_match('#^/api/admin/trash/blogs/(\d+)/restore$#', $runtimePath, $match)) {
+        $statement = $runtimePdo->prepare("UPDATE `blog_posts` SET `status` = 'draft', `trashed_at` = NULL, `updated_at` = ? WHERE `id` = ? AND (`status` = 'trash' OR `trashed_at` IS NOT NULL)");
+        $statement->execute([$now, (int) $match[1]]);
+        $restored = $statement->rowCount() === 1;
+        $runtimeJson($restored ? 200 : 404, $restored ? ['success' => true] : ['message' => 'المقالة غير موجودة في المهملات']);
+        return true;
+    }
+
+    if ($runtimePath === '/api/admin/analytics' && $runtimeMethod === 'GET') {
+        $day = $now - 86400000;
+        $week = $now - 604800000;
+        $metrics = [
+            'totalJobs' => ["SELECT COUNT(*) FROM `jobs` WHERE `status` = 'published' AND `trashed_at` IS NULL", []],
+            'totalBlogs' => ["SELECT COUNT(*) FROM `blog_posts` WHERE `status` = 'published' AND `trashed_at` IS NULL", []],
+            'totalOrganizations' => ['SELECT COUNT(*) FROM `organizations`', []],
+            'jobs24h' => ["SELECT COUNT(*) FROM `jobs` WHERE `status` = 'published' AND `trashed_at` IS NULL AND `created_at` >= ?", [$day]],
+            'blogs24h' => ['SELECT COUNT(*) FROM `blog_posts` WHERE `created_at` >= ?', [$day]],
+            'communityPosts24h' => ['SELECT COUNT(*) FROM `community_posts` WHERE `created_at` >= ?', [$day]],
+            'communityComments24h' => ['SELECT COUNT(*) FROM `community_comments` WHERE `created_at` >= ?', [$day]],
+            'newMembers24h' => ['SELECT COUNT(*) FROM `community_members` WHERE `created_at` >= ?', [$day]],
+            'communityPosts7d' => ['SELECT COUNT(*) FROM `community_posts` WHERE `created_at` >= ?', [$week]],
+            'announcements24h' => ['SELECT COUNT(*) FROM `announcements` WHERE `created_at` >= ?', [$day]],
+            'totalMembers' => ['SELECT COUNT(*) FROM `community_members`', []],
+            'totalCvAnalyses' => ['SELECT COUNT(*) FROM `cv_analysis_history`', []],
+            'onlineNow' => ['SELECT COUNT(*) FROM `community_members` WHERE `is_banned` = 0 AND `last_active` >= ?', [$now - 300000]],
+        ];
+        $result = [];
+        foreach ($metrics as $key => [$sql, $parameters]) {
+            $statement = $runtimePdo->prepare($sql);
+            $statement->execute($parameters);
+            $result[$key] = (int) $statement->fetchColumn();
+        }
+        $result['topJobs'] = $runtimePdo->query("SELECT `id`,`title`,`company`,`view_count` AS viewCount,`category` FROM `jobs` WHERE `status` = 'published' AND `trashed_at` IS NULL ORDER BY `view_count` DESC, `id` DESC LIMIT 5")->fetchAll();
+        $result['categoryBreakdown'] = (object) $runtimePdo->query("SELECT `category`, COUNT(*) FROM `jobs` WHERE `status` = 'published' AND `trashed_at` IS NULL GROUP BY `category`")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $runtimeJson(200, $result);
+        return true;
+    }
+
+    if ($runtimePath === '/api/admin/weekly-summary/generate' && $runtimeMethod === 'POST') {
+        $reportLock = $runtimePdo->prepare('SELECT GET_LOCK(?, 5)');
+        $lockName = 'alwdaif-weekly-' . substr(hash('sha256', $runtimeConfig['database']), 0, 20);
+        $reportLock->execute([$lockName]);
+        if ((int) $reportLock->fetchColumn() !== 1) {
+            $runtimeJson(503, ['message' => 'يجري توليد ملخص آخر. حاول مجدداً']);
+            return true;
+        }
+        try {
+            $recent = $runtimePdo->query('SELECT `id`, `generated_at` FROM `weekly_summaries` ORDER BY `generated_at` DESC, `id` DESC LIMIT 2')->fetchAll();
+            $today = new DateTimeImmutable('today', new DateTimeZone('Asia/Riyadh'));
+            $sameDay = isset($recent[0]) && $recent[0]['generated_at'] >= $today->getTimestamp() * 1000;
+            if ($sameDay && ($body['replace'] ?? false) !== true) {
+                $runtimeJson(409, ['conflict' => true, 'message' => 'يوجد ملخص مولّد اليوم بالفعل']);
+                return true;
+            }
+            $start = (int) ($recent[$sameDay ? 1 : 0]['generated_at'] ?? ($now - 604800000));
+            $jobFilter = "`status` = 'published' AND `trashed_at` IS NULL AND `is_active` = 1";
+            $jobs = $runtimePdo->prepare("SELECT `id`, `title`, `company`, `view_count` AS viewCount, `category`, `location` FROM `jobs` WHERE $jobFilter AND `created_at` >= ? ORDER BY `view_count` DESC, `id` DESC LIMIT 15");
+            $jobs->execute([$start]);
+            $topJobs = $jobs->fetchAll();
+            $countJobs = $runtimePdo->prepare("SELECT COUNT(*) FROM `jobs` WHERE $jobFilter AND `created_at` >= ?");
+            $countJobs->execute([$start]);
+            $jobCount = (int) $countJobs->fetchColumn();
+            $members = $runtimePdo->prepare('SELECT COUNT(*) FROM `community_members` WHERE `created_at` >= ? AND `is_banned` = 0');
+            $members->execute([$start]);
+            $memberCount = (int) $members->fetchColumn();
+            $periodStart = (new DateTimeImmutable('@' . intdiv($start, 1000)))->setTimezone(new DateTimeZone('Asia/Riyadh'));
+            $label = $periodStart->format('Y-m-d') . ' — ' . $today->format('Y-m-d');
+            $narrative = "نُشرت {$jobCount} وظيفة جديدة وانضم {$memberCount} عضو خلال الفترة.";
+            $stats = "الوظائف الجديدة: {$jobCount}\nالأعضاء الجدد: {$memberCount}";
+            $values = [$label, $now, $narrative, '', '', $stats, '', json_encode($topJobs, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+            if ($sameDay) {
+                $save = $runtimePdo->prepare('UPDATE `weekly_summaries` SET `week_label`=?, `generated_at`=?, `narrative`=?, `top_jobs_section`=?, `top_posts_section`=?, `stats_snapshot`=?, `ai_advice`=?, `top_jobs_data`=?, `top_posts_data`=NULL, `stats_data`=NULL WHERE `id`=?');
+                $values[] = $recent[0]['id'];
+            } else {
+                $save = $runtimePdo->prepare('INSERT INTO `weekly_summaries` (`week_label`,`generated_at`,`narrative`,`top_jobs_section`,`top_posts_section`,`stats_snapshot`,`ai_advice`,`top_jobs_data`) VALUES (?,?,?,?,?,?,?,?)');
+            }
+            $save->execute($values);
+            $runtimeJson($sameDay ? 200 : 201, ['success' => true, 'id' => $sameDay ? (int) $recent[0]['id'] : (int) $runtimePdo->lastInsertId()]);
+            return true;
+        } finally {
+            $releaseLock = $runtimePdo->prepare('SELECT RELEASE_LOCK(?)');
+            $releaseLock->execute([$lockName]);
+        }
+    }
+
     $memberId = null;
     $communityToken = trim((string) ($_SERVER['HTTP_X_COMMUNITY_TOKEN'] ?? ''));
     if ($communityToken !== '') {
@@ -162,8 +307,7 @@ try {
         $runtimeJson(200, array_map($runtimeCamel, $rows)); return true;
     }
     if (preg_match('#^/api/announcements/(\d+)$#', $runtimePath, $match) === 1 && $runtimeMethod === 'GET') {
-        $statement = $runtimePdo->prepare("SELECT * FROM `announcements` WHERE `id`=? AND `status`='published' LIMIT 1");
-        $statement->execute([(int) $match[1]]); $row = $statement->fetch();
+        $row = alwdaifVisibleAnnouncements($runtimePdo, $memberId !== null, (int) $match[1])[0] ?? null;
         $runtimeJson($row ? 200 : 404, $row ? $runtimeCamel($row) : ['message' => 'الإعلان غير موجود']); return true;
     }
     if ($runtimePath === '/api/weekly-summary/latest' && $runtimeMethod === 'GET') {

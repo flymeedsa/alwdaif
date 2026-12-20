@@ -46,9 +46,14 @@ function alwdaifMemberIdentity(PDO $pdo, string $token): ?int
     return $id === false ? null : (int) $id;
 }
 
+function alwdaifIsSuperAdmin(?string $role): bool
+{
+    return in_array($role, ['super', 'super_admin'], true);
+}
+
 function alwdaifAdminMayUpload(array $admin): bool
 {
-    if (($admin['role'] ?? '') === 'super') return true;
+    if (alwdaifIsSuperAdmin($admin['role'] ?? null)) return true;
     $permissions = $admin['permissions'] ?? null;
     if (is_string($permissions)) $permissions = json_decode($permissions, true);
     if (!is_array($permissions)) return false;
@@ -60,7 +65,7 @@ function alwdaifAdminMayUpload(array $admin): bool
 
 function alwdaifAdminAllowed(array $admin, string $route, string $method, array $body = []): bool
 {
-    if (($admin['role'] ?? '') === 'super') return true;
+    if (alwdaifIsSuperAdmin($admin['role'] ?? null)) return true;
     if ($route === 'upload' && $method === 'POST') return alwdaifAdminMayUpload($admin);
     if (in_array($route, ['me', 'check-auth', 'logout', 'profile', 'change-password'], true)) return true;
     $resource = explode('/', trim($route, '/'))[0];
@@ -78,12 +83,16 @@ function alwdaifAdminAllowed(array $admin, string $route, string $method, array 
     ];
     $module = $modules[$resource] ?? null;
     if (str_starts_with($route, 'community/members')) $module = 'members';
+    $restoreBlog = $method === 'POST' && preg_match('#^trash/blogs/\d+/restore$#', $route) === 1;
+    if ($restoreBlog) $module = 'blog';
     if (!$module) return false;
     $permissions = $admin['permissions'] ?? null;
     if (is_string($permissions)) $permissions = json_decode($permissions, true);
     if (!is_array($permissions)) return false;
     $action = match ($method) {'GET','HEAD'=>'view','POST'=>'create','PUT','PATCH'=>'edit','DELETE'=>'delete',default=>null};
     if ($module === 'support' && $method === 'POST') $action = 'edit';
+    if ($resource === 'homepage-settings' && $method === 'POST') $action = 'edit';
+    if ($restoreBlog) $action = 'edit';
     if (!$action || ($permissions[$module][$action] ?? false) !== true) return false;
     if ($module === 'blog' && !in_array($method, ['GET','HEAD'], true) && (($body['status'] ?? '') === 'published') && ($permissions['blog']['publish'] ?? false) !== true) return false;
     return true;

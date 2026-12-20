@@ -7,10 +7,12 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { adminFetch } from "@/lib/adminAuth";
+import { useQueryClient } from "@tanstack/react-query";
 import { Shield, Camera, Mail, MapPin, Globe, Save, Loader2, Upload } from "lucide-react";
 
 export default function AdminProfile() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -18,7 +20,7 @@ export default function AdminProfile() {
   const [isUploading, setIsUploading] = useState(false);
   const [profile, setProfile] = useState({
     name: "مشرف",
-    email: "flymeedsa@gmail.com",
+    email: "",
     avatar: "",
     location: "المملكة العربية السعودية",
     bio: "مشرف على موقع إعلانات الوظائف",
@@ -27,7 +29,10 @@ export default function AdminProfile() {
 
   useEffect(() => {
     adminFetch("/api/admin/profile")
-      .then(res => res.json())
+      .then(res => {
+        if (!res.ok) throw new Error("تعذّر تحميل الملف الشخصي");
+        return res.json();
+      })
       .then(data => {
         setProfile(data);
         setIsLoading(false);
@@ -80,6 +85,7 @@ export default function AdminProfile() {
       });
 
       if (response.ok) {
+        queryClient.invalidateQueries({ queryKey: ["/api/admin/profile"] });
         toast({
           title: "تم الحفظ",
           description: "تم حفظ بيانات الملف الشخصي بنجاح",
@@ -189,8 +195,7 @@ export default function AdminProfile() {
                   <Mail className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground/70" />
                   <Input
                     value={profile.email}
-                    onChange={(e) => setProfile({ ...profile, email: e.target.value })}
-                    disabled={!isEditing}
+                    readOnly
                     className="bg-muted/50 border-border text-foreground pr-10 disabled:opacity-70 text-left"
                     dir="ltr"
                     data-testid="input-profile-email"

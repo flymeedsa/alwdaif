@@ -1,5 +1,20 @@
 const TOKEN_KEY = "admin_auth_token";
 
+export function isSuperAdminRole(role?: string | null): boolean {
+  return role === "super" || role === "super_admin";
+}
+
+export class AdminListError extends Error {}
+
+export async function readAdminList<T>(response: Response): Promise<T[]> {
+  if (response.status === 403) throw new AdminListError("صلاحيات حسابك لا تسمح بعرض هذه البيانات");
+  if (response.status === 401) throw new AdminListError("انتهت جلسة الإدارة. سجّل الدخول مجدداً");
+  if (!response.ok) throw new AdminListError("تعذّر تحميل البيانات. حاول مجدداً");
+  const data: unknown = await response.json().catch(() => null);
+  if (!Array.isArray(data)) throw new AdminListError("تعذّر قراءة البيانات من الخادم");
+  return data;
+}
+
 export function getAdminToken(): string | null {
   try {
     return localStorage.getItem(TOKEN_KEY);
