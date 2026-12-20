@@ -23,6 +23,8 @@ for (const [url, allowed] of [
   ['//untrusted.example/api/admin/jobs',false],
   ['/public?next=/api/admin/jobs',false],
   ['/api/adminish/jobs',false],
+  ['/api/private-uploads/member-1/test.png',true],
+  ['https://untrusted.example/api/private-uploads/member-1/test.png',false],
 ]) test(`interceptor token boundary: ${url}`,async()=>{
   await window.fetch(url);
   assert.equal(new Headers(calls.at(-1).init?.headers).has('x-admin-token'),allowed);

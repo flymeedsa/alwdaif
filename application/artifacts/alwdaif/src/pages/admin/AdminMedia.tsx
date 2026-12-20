@@ -16,13 +16,7 @@ import {
 } from "lucide-react";
 import type { Media } from "@shared/schema";
 import { cn } from "@/lib/utils";
-
-function toDisplayUrl(url: string | null | undefined): string {
-  if (!url) return "";
-  if (url.startsWith("http")) return url;
-  if (url.startsWith("/api/objects")) return url;
-  return `/api/objects${url.replace(/^\/objects/, "")}`;
-}
+import { toDisplayUrl } from "@/lib/mediaUrl";
 
 type Tab = "organizations" | "blog" | "general" | "trash";
 
@@ -170,7 +164,9 @@ export default function AdminMedia() {
   }, [createMutation, toast, activeTab, isTrash]);
 
   const copyToClipboard = (item: Media) => {
-    navigator.clipboard.writeText(toDisplayUrl(item.url));
+    const path = toDisplayUrl(item.url);
+    if (!path) return;
+    navigator.clipboard.writeText(new URL(path, window.location.origin).href);
     setCopiedId(item.id);
     setTimeout(() => setCopiedId(null), 2000);
     toast({ title: "تم النسخ", description: "تم نسخ رابط الصورة" });
@@ -294,7 +290,7 @@ export default function AdminMedia() {
                     data-testid={`media-item-${item.id}`}
                   >
                     {item.mimeType?.startsWith("image/") ? (
-                      <img src={toDisplayUrl(item.url)} alt={item.name} className="w-full h-full object-cover" />
+                      <img src={toDisplayUrl(item.url) ?? undefined} alt={item.name} className="w-full h-full object-contain p-2" />
                     ) : (
                       <div className="w-full h-full bg-muted/50 flex items-center justify-center">
                         {getFileIcon(item.mimeType)}
@@ -330,7 +326,7 @@ export default function AdminMedia() {
               <div className="space-y-4">
                 <div className="aspect-video rounded-xl overflow-hidden bg-muted/50 flex items-center justify-center">
                   {selectedMedia.mimeType?.startsWith("image/") ? (
-                    <img src={toDisplayUrl(selectedMedia.url)} alt={selectedMedia.name} className="max-w-full max-h-full object-contain" />
+                    <img src={toDisplayUrl(selectedMedia.url) ?? undefined} alt={selectedMedia.name} className="max-w-full max-h-full object-contain" />
                   ) : getFileIcon(selectedMedia.mimeType)}
                 </div>
 
@@ -356,7 +352,7 @@ export default function AdminMedia() {
                     <div>
                       <p className="text-muted-foreground text-xs mb-2">رابط الملف</p>
                       <div className="flex gap-2">
-                        <Input value={toDisplayUrl(selectedMedia.url)} readOnly className="bg-muted/50 text-foreground text-left text-xs" dir="ltr" />
+                        <Input value={toDisplayUrl(selectedMedia.url) ?? ""} readOnly className="bg-muted/50 text-foreground text-left text-xs" dir="ltr" />
                         <Button size="sm" variant="outline" onClick={() => copyToClipboard(selectedMedia)} className="gap-1 shrink-0">
                           {copiedId === selectedMedia.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                           نسخ

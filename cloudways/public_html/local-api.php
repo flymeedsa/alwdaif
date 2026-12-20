@@ -96,7 +96,7 @@ try {
         }
         $statement = $pdo->prepare('SELECT j.* FROM `jobs` j WHERE ' . implode(' AND ', $where) . ' ORDER BY j.`is_featured` DESC, j.`created_at` DESC, j.`id` DESC');
         $statement->execute($params);
-        $respond(200, array_map($normalize, $statement->fetchAll()));
+        $respond(200, array_map($normalize, alwdaifAttachJobOrganizations($pdo, $statement->fetchAll())));
         return true;
     }
     if (preg_match('#^/jobs/(\d+)$#', $route, $match) === 1) {
@@ -115,7 +115,7 @@ try {
         }
         $statement = $pdo->prepare("SELECT * FROM `jobs` WHERE `id` = ? AND `trashed_at` IS NULL AND `status`='published' LIMIT 1");
         $statement->execute([(int) $match[1]]); $row = $statement->fetch();
-        $respond($row ? 200 : 404, $row ? $normalize($row) : ['message' => 'Job not found']);
+        $respond($row ? 200 : 404, $row ? $normalize(alwdaifAttachJobOrganizations($pdo, [$row])[0]) : ['message' => 'Job not found']);
         return true;
     }
     if ($route === '/blog') {

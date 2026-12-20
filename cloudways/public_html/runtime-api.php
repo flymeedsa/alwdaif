@@ -222,13 +222,13 @@ try {
     }
     if (preg_match('#^/api/organizations/(\d+)/jobs$#', $runtimePath, $match) === 1 && $runtimeMethod === 'GET') {
         $statement = $runtimePdo->prepare("SELECT * FROM `jobs` WHERE `organization_id`=? AND `status`='published' AND `trashed_at` IS NULL ORDER BY `created_at` DESC");
-        $statement->execute([(int) $match[1]]); $runtimeJson(200, array_map($runtimeCamel, $statement->fetchAll())); return true;
+        $statement->execute([(int) $match[1]]); $runtimeJson(200, array_map($runtimeCamel, alwdaifAttachJobOrganizations($runtimePdo, $statement->fetchAll()))); return true;
     }
     if (($runtimePath === '/api/jobs/related' || preg_match('#^/api/jobs/(\d+)/related$#', $runtimePath) === 1) && $runtimeMethod === 'GET') {
         $id = (int) ($_GET['id'] ?? ($_GET['excludeId'] ?? 0));
         if (!$id && preg_match('#^/api/jobs/(\d+)/related$#', $runtimePath, $match)) $id = (int) $match[1];
         $statement = $runtimePdo->prepare("SELECT j2.* FROM `jobs` j1 JOIN `jobs` j2 ON j2.`category`=j1.`category` WHERE j1.`id`=? AND j2.`id`<>j1.`id` AND j2.`status`='published' AND j2.`trashed_at` IS NULL ORDER BY j2.`created_at` DESC LIMIT 6");
-        $statement->execute([$id]); $runtimeJson(200, array_map($runtimeCamel, $statement->fetchAll())); return true;
+        $statement->execute([$id]); $runtimeJson(200, array_map($runtimeCamel, alwdaifAttachJobOrganizations($runtimePdo, $statement->fetchAll()))); return true;
     }
     if ($runtimePath === '/api/blog/related' && $runtimeMethod === 'GET') {
         $id = (int) ($_GET['id'] ?? 0);

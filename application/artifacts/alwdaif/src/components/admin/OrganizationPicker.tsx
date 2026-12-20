@@ -11,6 +11,7 @@ import MediaPicker from "@/components/admin/MediaPicker";
 import { useToast } from "@/hooks/use-toast";
 import type { Organization, OrganizationType } from "@shared/schema";
 import { cn } from "@/lib/utils";
+import { toDisplayUrl } from "@/lib/mediaUrl";
 import { readAdminList } from "@/lib/adminAuth";
 
 interface OrganizationPickerProps {
@@ -202,7 +203,7 @@ export default function OrganizationPicker({ value, onChange }: OrganizationPick
                   >
                     <div className="w-8 h-8 rounded-lg bg-muted flex items-center justify-center overflow-hidden flex-shrink-0">
                       {org.logo ? (
-                        <img src={org.logo} alt="" className="w-full h-full object-contain p-1" />
+                        <img src={toDisplayUrl(org.logo) ?? undefined} alt="" className="w-full h-full object-contain p-1" />
                       ) : (
                         <Building2 className="h-4 w-4 text-muted-foreground" />
                       )}

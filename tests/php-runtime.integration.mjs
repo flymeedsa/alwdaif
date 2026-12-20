@@ -52,7 +52,7 @@ await check('super_admin staff can administer jobs and save permissions', async 
     assert.equal(permissions.status, 200);
     assert.equal(permissions.data.name, 'Test administrator');
     assert.deepEqual(JSON.parse(permissions.data.permissions), { jobs: { view: true } });
-    const org = await request('POST', '/api/admin/organizations', { name: `QA organization ${suffix}`, type: 'government' }, session);
+    const org = await request('POST', '/api/admin/organizations', { name: `QA organization ${suffix}`, type: 'government', logo: '/images/organizations/qa.png' }, session);
     assert.equal(org.status, 201);
     organization = org.data.id;
     const createdJob = await request('POST', '/api/admin/jobs', {
@@ -63,6 +63,12 @@ await check('super_admin staff can administer jobs and save permissions', async 
     assert.equal(createdJob.status, 201);
     job = createdJob.data.id;
     assert.ok((await request('GET', '/api/jobs')).data.some(row => row.id === job));
+    for (const path of ['/api/jobs', '/api/jobs/featured', `/api/organizations/${organization}/jobs`]) {
+      const row = (await request('GET', path)).data.find(item => item.id === job);
+      assert.equal(row.organization.id, organization);
+      assert.equal(row.organization.logo, org.data.logo);
+    }
+    assert.equal((await request('GET', `/api/jobs/${job}`)).data.organization.logo, org.data.logo);
     assert.ok((await request('GET', '/api/jobs/featured')).data.some(row => row.id === job));
     assert.equal((await request('PUT', `/api/admin/jobs/${job}`, { title: 'QA job updated' }, session)).status, 200);
     assert.equal((await request('GET', `/api/jobs/${job}`)).data.title, 'QA job updated');
@@ -209,6 +215,48 @@ await check('unauthenticated upload request rejected',async()=>assert.equal((awa
 await check('authorized upload bytes can be downloaded from returned path',async()=>{
  const allocated=await request('POST','/api/uploads/request-url',{name:'qa.txt',size:17,contentType:'text/plain'},admin);assert.equal(allocated.status,200);
  const put=await fetch(base+allocated.data.uploadURL,{method:'PUT',headers:{'X-Admin-Token':admin,'Content-Type':'text/plain'},body:'QA local fixture\n'});assert.equal(put.status,200);const stored=await put.json();assert.match(stored.url,/^\/uploads\//);const download=await fetch(base+stored.url);assert.equal(download.status,200);assert.equal(await download.text(),'QA local fixture\n');
+});
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9SMAAAAASUVORK5CYII=', 'base64');
+await check('public PNG works through both the stored and legacy URLs for a visitor', async () => {
+  const allocated = await request('POST', '/api/uploads/request-url', { name: 'logo.png' }, admin);
+  assert.equal(allocated.status, 200);
+  const response = await fetch(base + allocated.data.uploadURL, { method: 'PUT', headers: { 'X-Admin-Token': admin, 'Content-Type': 'image/png' }, body: png });
+  assert.equal(response.status, 200);
+  const { url } = await response.json();
+  for (const publicPath of [url, '/api/objects' + url]) {
+    const image = await fetch(base + publicPath);
+    assert.equal(image.status, 200);
+    assert.match(image.headers.get('Content-Type'), /^image\/png\b/);
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+  }
+  const head = await fetch(base + '/api/objects' + url, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+});
+await check('receipt uploads remain private to the owner and authorized order staff', async () => {
+  const credentials = (name) => ({ username: name + suffix, email: name + suffix + '@example.invalid', displayName: name, phone: '0500000000', password: 'Readiness-test-2026!' });
+  const ownerRegistration = await request('POST', '/api/community/register', credentials('rcpt'));
+  const otherRegistration = await request('POST', '/api/community/register', credentials('othr'));
+  assert.equal(ownerRegistration.status, 201);
+  assert.equal(otherRegistration.status, 201);
+  const owner = ownerRegistration.data.token;
+  const other = otherRegistration.data.token;
+  const form = new FormData();
+  form.set('file', new Blob([png], { type: 'image/png' }), 'receipt.png');
+  const upload = await fetch(base + '/api/media/upload', { method: 'POST', headers: { 'X-Community-Token': owner }, body: form });
+  assert.equal(upload.status, 200);
+  const { url } = await upload.json();
+  assert.match(url, /^\/api\/private-uploads\/member-/);
+  assert.equal((await fetch(base + url)).status, 401);
+  assert.equal((await fetch(base + url, { headers: { 'X-Community-Token': other } })).status, 404);
+  assert.equal((await fetch(base + url, { headers: { 'X-Admin-Token': editor } })).status, 404);
+  assert.equal((await fetch(base + url.replace('/api/private-uploads/', '/api/objects/uploads/'))).status, 404);
+  for (const headers of [{ 'X-Community-Token': owner }, { 'X-Admin-Token': admin }]) {
+    const download = await fetch(base + url, { headers });
+    assert.equal(download.status, 200);
+    assert.equal(download.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+  }
 });
 await check('disguised executable upload is rejected',async()=>{
  const file=new FormData();file.set('file',new Blob(['<?php echo "unsafe"; ?>'],{type:'image/png'}),'fake.png');const response=await fetch(base+'/api/media/upload',{method:'POST',headers:{'X-Admin-Token':admin},body:file});assert.equal(response.status,400);

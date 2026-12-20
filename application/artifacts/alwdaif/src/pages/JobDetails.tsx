@@ -5,6 +5,7 @@ import { useRoute, Link, useSearch } from "wouter";
 import { Helmet } from "react-helmet";
 import { buildJobPostingJsonLd } from "@/lib/structuredData";
 import { toDisplayUrl } from "@/lib/mediaUrl";
+import OrganizationLogo from "@/components/OrganizationLogo";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -264,7 +265,6 @@ export default function JobDetails() {
     );
   }
 
-  const orgLogo = toDisplayUrl(job.organization?.logo || job.logo);
   const categoryLabel = job.category === "civil" ? "حكومي" : job.category === "military" ? "عسكري" : "شركات";
   const formattedDate = formatRelativeDate(job.date, job.createdAt);
   const closed = isJobClosed(job);
@@ -369,13 +369,7 @@ export default function JobDetails() {
                       {/* Logo */}
                       <div className="relative shrink-0">
                         <div className="absolute inset-0 bg-primary blur-xl opacity-10 group-hover:opacity-20 transition-opacity duration-500" />
-                        <div className="w-14 h-14 md:w-24 md:h-24 rounded-[1rem] md:rounded-[2rem] bg-background border-2 border-primary/25 flex items-center justify-center p-2 md:p-4 overflow-hidden shadow-lg relative z-10 transform group-hover:-rotate-3 transition-transform duration-500">
-                          {orgLogo ? (
-                            <img src={orgLogo} alt={job.company} className="w-full h-full object-contain" />
-                          ) : (
-                            <Building2 className="w-full h-full text-primary" />
-                          )}
-                        </div>
+                        <OrganizationLogo logo={job.organization?.logo || job.logo} name={job.company} className="relative z-10 md:size-20 shadow-sm" />
                       </div>
                       <h1 className="text-[14px] md:text-[24px] font-bold font-heading text-foreground leading-tight group-hover:text-primary transition-colors duration-300 md:hidden flex-1">
                         {job.title}

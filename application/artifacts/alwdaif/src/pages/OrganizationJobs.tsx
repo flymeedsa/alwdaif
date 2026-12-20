@@ -6,8 +6,8 @@ import Layout from "@/components/layout/Layout";
 import JobCard, { isJobClosed } from "@/components/JobCard";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { toDisplayUrl } from "@/lib/mediaUrl";
-import { Building2, Briefcase, ArrowRight, Bell, CheckCircle, Loader2, Users, CheckCircle2, Lock } from "lucide-react";
+import OrganizationLogo from "@/components/OrganizationLogo";
+import { Briefcase, ArrowRight, Bell, CheckCircle, Loader2, Users, CheckCircle2, Lock } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { usePageTitle } from "@/hooks/usePageTitle";
@@ -106,13 +106,7 @@ export default function OrganizationJobs() {
 
             <div className="flex items-center gap-4 flex-wrap">
               {/* Logo */}
-              <div className="w-20 h-20 rounded-2xl bg-card border border-border flex items-center justify-center overflow-hidden shrink-0 shadow-sm">
-                {org?.logo ? (
-                  <img src={toDisplayUrl(org.logo) ?? ""} alt={org?.name} className="w-full h-full object-contain p-2" />
-                ) : (
-                  <Building2 className="h-10 w-10 text-muted-foreground" />
-                )}
-              </div>
+              <OrganizationLogo logo={org?.logo} name={org?.name ?? "الجهة"} className="md:size-20 shadow-sm" />
 
               <div className="flex-1">
                 <div className="flex items-center gap-2 mb-1 flex-wrap">

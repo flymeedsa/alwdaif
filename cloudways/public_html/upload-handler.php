@@ -8,6 +8,7 @@ require_once __DIR__ . '/auth-policy.php';
 $uploadPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $uploadMethod = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 $uploadRoot = __DIR__ . '/uploads';
+$privateUploadRoot = dirname(__DIR__) . '/private_html/uploads';
 $maxUploadBytes = 50 * 1024 * 1024;
 $allowedUploadTypes = [
     'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif',
@@ -26,9 +27,17 @@ $sendUploadJson = static function (int $status, array $payload): void {
     echo json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 };
 
+$storedFilename = '[a-f0-9]{40}\.(?:jpg|png|webp|gif|pdf|txt|csv|zip|doc|docx|xls|xlsx)';
+$storedPath = '\d{4}/(?:0[1-9]|1[0-2])/' . $storedFilename;
+$publicRead = preg_match('#^/api/objects/uploads/(' . $storedPath . ')$#D', $uploadPath, $publicMatch) === 1;
+$privateRead = preg_match('#^/api/private-uploads/((?:member-[1-9][0-9]*|admin-(?:[1-9][0-9]*|bootstrap))/(' . $storedPath . '))$#D', $uploadPath, $privateMatch) === 1;
+
 $isUploadWrite = ($uploadMethod === 'POST' && in_array($uploadPath, ['/api/admin/upload', '/api/media/upload', '/api/uploads/request-url'], true))
     || ($uploadMethod === 'PUT' && preg_match('#^/api/uploads/(?:local|r2)/[^/]+$#', $uploadPath));
-if ($isUploadWrite) {
+$isUploadRead = in_array($uploadMethod, ['GET', 'HEAD'], true) && ($publicRead || $privateRead);
+if (!$isUploadWrite && !$isUploadRead) return false;
+
+if ($isUploadWrite || $privateRead) {
     $header = (string) ($_SERVER['HTTP_X_ADMIN_TOKEN'] ?? $_SERVER['HTTP_AUTHORIZATION'] ?? '');
     $memberToken = trim((string) ($_SERVER['HTTP_X_COMMUNITY_TOKEN'] ?? ''));
     if (trim($header) === '' && $memberToken === '') { $sendUploadJson(401, ['message'=>'غير مصرح']); return true; }
@@ -38,14 +47,49 @@ if ($isUploadWrite) {
         $uploadAdmin = alwdaifAdminIdentity($uploadPdo, $config, $header);
         $uploadMember = $uploadPath === '/api/admin/upload' ? null : alwdaifMemberIdentity($uploadPdo, $memberToken);
         if (!$uploadAdmin && !$uploadMember) { $sendUploadJson(401, ['message'=>'غير مصرح']); return true; }
-        if ($uploadAdmin && !alwdaifAdminMayUpload($uploadAdmin)) { $sendUploadJson(403, ['message'=>'Forbidden']); return true; }
+        if ($isUploadWrite && $uploadAdmin && !alwdaifAdminMayUpload($uploadAdmin)) { $sendUploadJson(403, ['message'=>'Forbidden']); return true; }
     } catch (Throwable $error) {
         error_log('Cloudways upload auth error: ' . $error->getMessage());
         $sendUploadJson(503, ['message'=>'تعذر التحقق من الصلاحيات']); return true;
     }
 }
 
-$storeUpload = static function (string $temporaryFile, int $size) use ($uploadRoot, $maxUploadBytes, $allowedUploadTypes): array {
+$adminScope = isset($uploadAdmin) && $uploadAdmin ? 'admin-' . ($uploadAdmin['id'] ?? 'bootstrap') : null;
+$memberScope = !empty($uploadMember) ? 'member-' . $uploadMember : null;
+if ($isUploadRead) {
+    $root = $publicRead ? $uploadRoot : $privateUploadRoot;
+    $relative = $publicRead ? $publicMatch[1] : $privateMatch[1];
+    if ($privateRead) {
+        $scope = explode('/', $relative, 2)[0];
+        if ($scope !== $memberScope && $scope !== $adminScope && (!$uploadAdmin || !alwdaifAdminAllowed($uploadAdmin, 'service-orders', 'GET'))) {
+            $sendUploadJson(404, ['message' => 'File not found']);
+            return true;
+        }
+    }
+
+    $storage = realpath($root);
+    $candidate = realpath($root . '/' . $relative);
+    if ($storage === false || ($publicRead && !str_starts_with($storage, __DIR__ . DIRECTORY_SEPARATOR))
+        || $candidate === false || !str_starts_with($candidate, $storage . DIRECTORY_SEPARATOR)
+        || !is_file($candidate) || !is_readable($candidate)) {
+        $sendUploadJson(404, ['message' => 'File not found']);
+        return true;
+    }
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($candidate);
+    if (!isset($allowedUploadTypes[$mime]) || pathinfo($candidate, PATHINFO_EXTENSION) !== $allowedUploadTypes[$mime]) {
+        $sendUploadJson(404, ['message' => 'File not found']);
+        return true;
+    }
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . filesize($candidate));
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: ' . ($privateRead ? 'private, no-store' : 'public, max-age=86400'));
+    if ($uploadMethod === 'GET') readfile($candidate);
+    return true;
+}
+
+$privateScope = $uploadPath === '/api/media/upload' || $adminScope === null ? ($adminScope ?? $memberScope) : null;
+$storeUpload = static function (string $temporaryFile, int $size) use ($uploadRoot, $privateUploadRoot, $privateScope, $maxUploadBytes, $allowedUploadTypes): array {
     if ($size < 1 || $size > $maxUploadBytes || !is_file($temporaryFile)) {
         throw new RuntimeException('حجم الملف غير صالح أو يتجاوز 50 ميجابايت.');
     }
@@ -53,9 +97,9 @@ $storeUpload = static function (string $temporaryFile, int $size) use ($uploadRo
     if (!isset($allowedUploadTypes[$mime])) {
         throw new RuntimeException('نوع الملف غير مسموح.');
     }
-    $relativeDirectory = gmdate('Y/m');
-    $directory = $uploadRoot . '/' . $relativeDirectory;
-    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+    $relativeDirectory = ($privateScope !== null ? $privateScope . '/' : '') . gmdate('Y/m');
+    $directory = ($privateScope !== null ? $privateUploadRoot : $uploadRoot) . '/' . $relativeDirectory;
+    if (!is_dir($directory) && !mkdir($directory, $privateScope !== null ? 0700 : 0755, true) && !is_dir($directory)) {
         throw new RuntimeException('تعذر إنشاء مجلد التخزين.');
     }
     $filename = bin2hex(random_bytes(20)) . '.' . $allowedUploadTypes[$mime];
@@ -64,8 +108,9 @@ $storeUpload = static function (string $temporaryFile, int $size) use ($uploadRo
         if (!copy($temporaryFile, $destination)) throw new RuntimeException('تعذر حفظ الملف.');
         @unlink($temporaryFile);
     }
-    chmod($destination, 0644);
-    return ['url' => '/uploads/' . $relativeDirectory . '/' . $filename, 'mime' => $mime, 'size' => $size];
+    chmod($destination, $privateScope !== null ? 0600 : 0644);
+    $url = ($privateScope !== null ? '/api/private-uploads/' : '/uploads/') . $relativeDirectory . '/' . $filename;
+    return ['url' => $url, 'mime' => $mime, 'size' => $size];
 };
 
 if ($uploadMethod === 'POST' && ($uploadPath === '/api/admin/upload' || $uploadPath === '/api/media/upload')) {

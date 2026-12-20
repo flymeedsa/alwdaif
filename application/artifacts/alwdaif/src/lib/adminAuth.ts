@@ -38,7 +38,7 @@ export function clearAdminToken(): void {
 function isLocalAdminRequest(input: RequestInfo | URL): boolean {
   const value = input instanceof Request ? input.url : String(input);
   const url = new URL(value, window.location.href);
-  return url.origin === window.location.origin && (url.pathname.startsWith("/api/admin/") || isUploadPath(url.pathname));
+  return url.origin === window.location.origin && (url.pathname.startsWith("/api/admin/") || url.pathname.startsWith("/api/private-uploads/") || isUploadPath(url.pathname));
 }
 
 function isUploadPath(path: string): boolean {

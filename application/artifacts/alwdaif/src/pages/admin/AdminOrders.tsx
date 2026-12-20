@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useSearch } from "wouter";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import AdminLayout from "@/components/admin/AdminLayout";
+import ReceiptAttachment from "@/components/ReceiptAttachment";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -1463,13 +1464,7 @@ export default function AdminOrders() {
                     <Image className="h-4 w-4" />
                     صورة إيصال التحويل
                   </div>
-                  <a href={selectedOrder.receiptUrl} target="_blank" rel="noopener noreferrer">
-                    <img 
-                      src={selectedOrder.receiptUrl} 
-                      alt="Receipt" 
-                      className="max-h-64 rounded-lg border border-border cursor-pointer hover:opacity-80 transition-opacity"
-                    />
-                  </a>
+                  <ReceiptAttachment url={selectedOrder.receiptUrl} admin previewClassName="max-h-64 rounded-lg border border-border object-contain" />
                 </div>
               )}
 

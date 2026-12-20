@@ -1,5 +1,6 @@
 import { useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
+import { toDisplayUrl } from "@/lib/mediaUrl";
 import { readAdminList } from "@/lib/adminAuth";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -333,7 +334,7 @@ export default function AdminOrganizations() {
                           <div className="flex items-center gap-3">
                             <div className="w-14 h-14 rounded-xl bg-muted/50 border border-border flex items-center justify-center overflow-hidden">
                               {org.logo ? (
-                                <img src={org.logo} alt="" className="w-full h-full object-contain p-2" />
+                                <img src={toDisplayUrl(org.logo) ?? undefined} alt="" className="w-full h-full object-contain p-2" />
                               ) : (
                                 <Building2 className="h-7 w-7 text-primary" />
                               )}
