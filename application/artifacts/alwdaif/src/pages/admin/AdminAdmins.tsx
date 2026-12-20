@@ -13,11 +13,13 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import type { Admin } from "@shared/schema";
 
+type StaffAdmin = Omit<Admin, "password"> & { hasPassword?: boolean };
+
 export default function AdminAdmins() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [editingAdmin, setEditingAdmin] = useState<Admin | null>(null);
+  const [editingAdmin, setEditingAdmin] = useState<StaffAdmin | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
     userId: "",
@@ -29,7 +31,7 @@ export default function AdminAdmins() {
     isActive: true,
   });
 
-  const { data: admins = [], isLoading } = useQuery<Admin[]>({
+  const { data: admins = [], isLoading } = useQuery<StaffAdmin[]>({
     queryKey: ["/api/admin/admins"],
     queryFn: async () => {
       const r = await fetch("/api/admin/admins", { credentials: "include" });
@@ -95,7 +97,7 @@ export default function AdminAdmins() {
     setShowPassword(false);
   };
 
-  const handleEdit = (admin: Admin) => {
+  const handleEdit = (admin: StaffAdmin) => {
     setEditingAdmin(admin);
     setFormData({
       userId: admin.userId,
@@ -319,7 +321,7 @@ export default function AdminAdmins() {
           <div className="grid gap-4 md:grid-cols-2">
             {admins.map((admin) => {
               const role = roles.find((r) => r.value === admin.role);
-              const hasLogin = !!(admin as any).password;
+              const hasLogin = admin.hasPassword === true;
               return (
                 <Card key={admin.id} className="bg-card border-border hover:border-primary/30 transition-all">
                   <CardContent className="p-5">

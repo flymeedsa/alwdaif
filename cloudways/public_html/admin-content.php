@@ -85,6 +85,9 @@ $camel = static function (string $value): string {
 };
 $normalizeContentRow = static function (array $row) use ($camel, $resource): array {
     if ($resource === 'employer-jobs' && ($row['status'] ?? '') === 'trash') $row['status'] = 'trashed';
+    if ($resource === 'admins') {
+        $row['has_password'] = password_get_info((string) ($row['password'] ?? ''))['algo'] !== null;
+    }
     unset($row['password'], $row['reset_token'], $row['reset_token_expires']);
     $result = [];
     foreach ($row as $key => $value) {
@@ -216,6 +219,18 @@ try {
     if (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
         $body = json_decode(file_get_contents('php://input') ?: '{}', true);
         if (!is_array($body)) { $sendContentJson(400, ['message' => 'Invalid JSON']); return true; }
+        if ($resource === 'admins') {
+            $password = $body['password'] ?? '';
+            if (!is_string($password)) throw new InvalidArgumentException('كلمة المرور غير صالحة');
+            if ($password !== '' || $method === 'POST') {
+                if (preg_match('/^.{6,}$/us', $password) !== 1 || strlen($password) > 72 || str_contains($password, "\0")) {
+                    throw new InvalidArgumentException('أدخل كلمة مرور من 6 أحرف على الأقل وبحد أقصى 72 بايت');
+                }
+                $body['password'] = password_hash($password, PASSWORD_BCRYPT);
+            } else {
+                unset($body['password']);
+            }
+        }
         $values = [];
         foreach ($body as $key => $value) {
             $column = $snake((string) $key);
@@ -227,6 +242,10 @@ try {
             $values[$column] = $value;
         }
         $now = (int) floor(microtime(true) * 1000);
+        if ($resource === 'admins' && ($values['user_id'] ?? '') === '') {
+            unset($values['user_id']);
+            if ($method === 'POST') $values['user_id'] = 'admin_' . bin2hex(random_bytes(16));
+        }
         if (isset($columns['updated_at'])) $values['updated_at'] = $now;
         if ($method === 'POST' && isset($columns['created_at']) && !isset($values['created_at'])) $values['created_at'] = $now;
         if (!$values) { $sendContentJson(400, ['message' => 'No valid fields']); return true; }

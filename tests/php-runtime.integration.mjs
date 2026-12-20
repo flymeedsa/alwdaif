@@ -27,6 +27,36 @@ await check('tampered admin token rejected',async()=>assert.equal((await request
 await check('editor can read jobs',async()=>assert.equal((await request('GET','/api/admin/jobs',undefined,editor)).status,200));
 await check('editor cannot read credential settings',async()=>assert.equal((await request('GET','/api/admin/site-settings',undefined,editor)).status,403));
 await check('editor cannot elevate role',async()=>assert.equal((await request('PATCH','/api/admin/admins/2',{role:'super'},editor)).status,403));
+await check('staff creation and password updates allow login by username', async () => {
+  const username = `dot-${suffix}`;
+  const password = 'Staff-fixture-initial!';
+  const replacement = 'Staff-fixture-replacement!';
+  const form = { userId: '', name: 'dot', username, email: '', role: 'editor', isActive: true };
+  const created = await request('POST', '/api/admin/admins', { ...form, password }, admin);
+  assert.equal(created.status, 201);
+  const path = `/api/admin/admins/${created.data.id}`;
+  const signIn = (candidate) => request('POST', '/api/admin/login', { email: username, password: candidate });
+  try {
+    assert.match(created.data.userId, /^admin_/);
+    assert.equal(created.data.hasPassword, true);
+    assert.equal(Object.hasOwn(created.data, 'password'), false);
+    const list = await request('GET', '/api/admin/admins', undefined, admin);
+    const saved = list.data.find((row) => row.id === created.data.id);
+    assert.equal(saved.hasPassword, true);
+    assert.equal(Object.hasOwn(saved, 'password'), false);
+    const signedIn = await signIn(password);
+    assert.equal(signedIn.status, 200);
+    assert.equal((await request('GET', '/api/admin/me', undefined, signedIn.data.token)).data.name, 'dot');
+    assert.equal((await request('PUT', path, { ...form, password: '' }, admin)).status, 200);
+    assert.equal((await signIn(password)).status, 200);
+    assert.equal((await request('PUT', path, { password: 'short' }, admin)).status, 400);
+    assert.equal((await request('PUT', path, { password: replacement }, admin)).status, 200);
+    assert.equal((await signIn(password)).status, 401);
+    assert.equal((await signIn(replacement)).status, 200);
+  } finally {
+    assert.equal((await request('DELETE', path, undefined, admin)).data.success, true);
+  }
+});
 await check('editor cannot delete job',async()=>assert.equal((await request('DELETE','/api/admin/jobs/999999',undefined,editor)).status,403));
 await check('editor cannot publish blog',async()=>assert.equal((await request('POST','/api/admin/blog',{status:'published'},editor)).status,403));
 let blogId;
