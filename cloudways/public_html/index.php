@@ -12,6 +12,7 @@ if (is_file($adminAuth) && (require $adminAuth) === true) {
     exit;
 }
 $adminContent = __DIR__ . '/admin-content.php';
+if ((require __DIR__ . '/commerce-api.php') === true) exit;
 if (is_file($adminContent) && (require $adminContent) === true) {
     exit;
 }

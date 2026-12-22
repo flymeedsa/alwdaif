@@ -76,7 +76,7 @@ function alwdaifAdminAllowed(array $admin, string $route, string $method, array 
         'categories'=>'jobs','results'=>'jobs','job-reports'=>'jobs','employer-job-reports'=>'jobs',
         'blog'=>'blog','blog-categories'=>'blog','community'=>'community','support'=>'support',
         'service-orders'=>'store','services'=>'store','job-applications'=>'store','store'=>'store',
-        'job-credits'=>'store','member-credits'=>'store','credit-adjustments'=>'store',
+        'job-credits'=>'store','cv-credits'=>'store','member-credits'=>'store','credit-adjustments'=>'store',
         'media'=>'settings','upload'=>'settings','ads'=>'settings','announcements'=>'settings',
         'faq'=>'settings','pages'=>'settings','seo'=>'settings','homepage-settings'=>'settings',
         'weekly-summary'=>'settings','notifications'=>'dashboard','stats'=>'dashboard','analytics'=>'dashboard',
@@ -93,6 +93,7 @@ function alwdaifAdminAllowed(array $admin, string $route, string $method, array 
     if ($module === 'support' && $method === 'POST') $action = 'edit';
     if ($resource === 'homepage-settings' && $method === 'POST') $action = 'edit';
     if ($route === 'store/goal' && $method === 'POST') $action = 'edit';
+    if (in_array($resource, ['job-credits','cv-credits'], true) && $method === 'POST') $action = 'edit';
     if ($restoreBlog) $action = 'edit';
     if ($resource === 'media' && $method === 'POST' && preg_match('#^media/\d+/restore$#', $route)) $action = 'edit';
     if (!$action || ($permissions[$module][$action] ?? false) !== true) return false;

@@ -111,7 +111,7 @@ export default function JobDetails() {
     atsIssues: string[];
   } | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [analysisUsage, setAnalysisUsage] = useState<{ paidCredits: number; freeUsed: number; freeLimit: number } | null>(null);
+  const [analysisUsage, setAnalysisUsage] = useState<{ paidCredits: number; freeUsed: number; freeLimit: number; available?: boolean } | null>(null);
 
   // Job application (قدم لي الآن)
   const [applyDialogOpen, setApplyDialogOpen] = useState(false);
@@ -148,6 +148,10 @@ export default function JobDetails() {
 
   async function handleAnalyzeCV() {
     if (!cvFile || !jobId) return;
+    if (analysisUsage?.available === false) {
+      setAnalysisError("خدمة التحليل غير متاحة مؤقتاً، لن يتم خصم أي رصيد.");
+      return;
+    }
     setAnalyzing(true);
     setAnalysisResult(null);
     setAnalysisError(null);

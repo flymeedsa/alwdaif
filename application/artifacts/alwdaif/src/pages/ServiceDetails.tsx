@@ -16,7 +16,7 @@ import {
   Loader2, Lock, LogIn, Check, CreditCard, ClipboardList, MessageCircle
 } from "lucide-react";
 import { usePageTitle } from "@/hooks/usePageTitle";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, getCommunityToken } from "@/lib/queryClient";
 import { useCommunityAuth } from "@/hooks/use-community-auth";
 
 const getIconComponent = (iconName: string | null) => {
@@ -28,12 +28,6 @@ const getIconComponent = (iconName: string | null) => {
 
 interface ServiceVariant { name: string; price: number; }
 
-const BANK_DETAILS = {
-  bankName: "مصرف الراجحي",
-  accountNumber: "155000010006080646332",
-  iban: "SA9480000155608010646332",
-  accountHolder: "مؤسسة برقيات الرقمية",
-};
 
 const STEPS = [
   { key: "details", label: "الخدمة", icon: Package, num: 1 },
@@ -47,6 +41,16 @@ export default function ServiceDetails() {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { data: authData } = useCommunityAuth();
+  const { data: bankData } = useQuery<{ available: boolean; bank?: { bankName: string; accountNumber: string; iban: string; accountHolder: string } }>({
+    queryKey: ["/api/store/bank-transfer"],
+    enabled: !!authData?.authenticated,
+    queryFn: async () => {
+      const token = getCommunityToken();
+      const res = await fetch("/api/store/bank-transfer", { headers: token ? { "X-Community-Token": token } : {} });
+      return res.ok ? res.json() : { available: false };
+    },
+  });
+  const BANK_DETAILS = bankData?.bank ?? { bankName: "", accountNumber: "", iban: "", accountHolder: "" };
 
   const [step, setStep] = useState<"details" | "payment" | "form">("details");
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
@@ -141,6 +145,7 @@ export default function ServiceDetails() {
       navigate("/login");
       return;
     }
+    if (!bankData?.available) { toast({ title: "التحويل البنكي غير متاح مؤقتاً", variant: "destructive" }); return; }
     setStep("payment");
   };
 
@@ -166,7 +171,7 @@ export default function ServiceDetails() {
     if (!receiptFile) throw new Error("لم يتم اختيار ملف");
     const formData = new FormData();
     formData.append("file", receiptFile);
-    const response = await fetch("/api/media/upload", { method: "POST", body: formData });
+    const response = await fetch("/api/media/upload", { method: "POST", body: formData, headers: { "X-Community-Token": getCommunityToken() || "" } });
     if (!response.ok) throw new Error("فشل في رفع الإيصال");
     const data = await response.json();
     return data.url || data.path;
@@ -184,6 +189,7 @@ export default function ServiceDetails() {
   });
 
   const handleSubmitOrder = async () => {
+    if (!bankData?.available) { toast({ title: "التحويل البنكي غير متاح مؤقتاً", variant: "destructive" }); return; }
     if (!customerName.trim() || !customerPhone.trim() || !customerEmail.trim()) {
       toast({ title: "خطأ", description: "يرجى ملء جميع الحقول المطلوبة", variant: "destructive" });
       return;
@@ -238,6 +244,14 @@ export default function ServiceDetails() {
     );
   }
 
+  if (slug === "cv-analysis-credits") {
+    return <Layout><div className="text-center py-24 px-4">
+      <Package className="h-16 w-16 mx-auto text-muted-foreground/30 mb-4" />
+      <h1 className="text-2xl font-bold mb-3">خدمة تحليل السيرة الذاتية غير متاحة مؤقتاً</h1>
+      <p className="text-muted-foreground mb-6">لا تقم بتحويل أي مبلغ لهذه الخدمة حتى يتم تفعيلها.</p>
+      <Button onClick={() => navigate("/store/services")}>العودة للخدمات</Button>
+    </div></Layout>;
+  }
   if (!service) {
     return (
       <Layout>

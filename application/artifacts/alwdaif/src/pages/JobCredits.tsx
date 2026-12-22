@@ -13,20 +13,8 @@ import { Rocket, CreditCard, ClipboardList, Copy, Check, Upload, Loader2, CheckC
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useCommunityAuth } from "@/hooks/use-community-auth";
 
-const BANK_DETAILS = {
-  bankName: "مصرف الراجحي",
-  accountNumber: "155000010006080646332",
-  iban: "SA9480000155608010646332",
-  accountHolder: "مؤسسة برقيات الرقمية",
-};
 
-const PACKAGES = [
-  { credits: 10, price: 140, label: "10 تقديمات",  variant: "10 تقديمات",  badge: null,         perUnit: 14 },
-  { credits: 20, price: 260, label: "20 تقديماً",  variant: "20 تقديماً",  badge: null,         perUnit: 13 },
-  { credits: 30, price: 360, label: "30 تقديماً",  variant: "30 تقديماً",  badge: null,         perUnit: 12 },
-  { credits: 40, price: 440, label: "40 تقديماً",  variant: "40 تقديماً",  badge: null,         perUnit: 11 },
-  { credits: 50, price: 500, label: "50 تقديماً",  variant: "50 تقديماً",  badge: "الأوفر ⭐",  perUnit: 10 },
-];
+type CreditPackage = { credits: number; price: number; label: string; variant: string; badge: string | null; perUnit: number };
 
 type Step = "select" | "payment" | "confirm" | "done";
 
@@ -37,13 +25,33 @@ export default function JobCredits() {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { data: authData } = useCommunityAuth();
+  const { data: bankData } = useQuery<{ available: boolean; bank?: { bankName: string; accountNumber: string; iban: string; accountHolder: string } }>({
+    queryKey: ["/api/store/bank-transfer"],
+    enabled: !!authData?.authenticated,
+    queryFn: async () => {
+      const token = getCommunityToken();
+      const res = await fetch("/api/store/bank-transfer", { headers: token ? { "X-Community-Token": token } : {} });
+      return res.ok ? res.json() : { available: false };
+    },
+  });
+  const BANK_DETAILS = bankData?.bank ?? { bankName: "", accountNumber: "", iban: "", accountHolder: "" };
   const member = authData?.member;
 
-  const pkgParam = parseInt(new URLSearchParams(searchStr).get("pkg") || "0");
-  const initialPkg = PACKAGES.find((p) => p.credits === pkgParam) || null;
+  const { data: creditService } = useQuery<{ variants?: string | { name: string; price: number }[] }>({
+    queryKey: ["/api/services", "job-credits"],
+    queryFn: async () => { const res = await fetch("/api/services/job-credits"); if (!res.ok) throw new Error("Service unavailable"); return res.json(); },
+  });
+  let packages: CreditPackage[] = [];
+  try {
+    const variants = typeof creditService?.variants === "string" ? JSON.parse(creditService.variants) : creditService?.variants;
+    if (Array.isArray(variants)) packages = variants.flatMap((v: { name: string; price: number }) => {
+      const credits = Number(v.name?.match(/[0-9]+/)?.[0]); const price = Number(v.price);
+      return Number.isSafeInteger(credits) && credits > 0 && Number.isFinite(price) && price > 0 ? [{ credits, price, label: v.name, variant: v.name, badge: null, perUnit: Math.round(price / credits * 100) / 100 }] : [];
+    });
+  } catch { packages = []; }
 
-  const [step, setStep] = useState<Step>(initialPkg ? "payment" : "select");
-  const [selectedPkg, setSelectedPkg] = useState(initialPkg);
+  const [step, setStep] = useState<Step>("select");
+  const [selectedPkg, setSelectedPkg] = useState<CreditPackage | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
@@ -81,6 +89,7 @@ export default function JobCredits() {
   };
 
   const validateAndSubmit = async () => {
+    if (!bankData?.available) { toast({ title: "التحويل البنكي غير متاح مؤقتاً", variant: "destructive" }); return; }
     let valid = true;
     setNameError(""); setPhoneError(""); setEmailError("");
     if (!customerName.trim() || customerName.trim().length < 3) { setNameError("الاسم يجب أن يكون 3 أحرف على الأقل"); valid = false; }
@@ -93,7 +102,7 @@ export default function JobCredits() {
     try {
       const formData = new FormData();
       formData.append("file", receiptFile!);
-      const uploadRes = await fetch("/api/media/upload", { method: "POST", body: formData, credentials: "include" });
+      const uploadRes = await fetch("/api/media/upload", { method: "POST", body: formData, credentials: "include", headers: { "X-Community-Token": getCommunityToken() || "" } });
       if (!uploadRes.ok) throw new Error("فشل رفع الإيصال");
       const { url: receiptUrl } = await uploadRes.json();
 
@@ -201,10 +210,10 @@ export default function JobCredits() {
         {/* Step: Select Package */}
         {step === "select" && authData?.authenticated && (
           <div className="space-y-3">
-            {PACKAGES.map((pkg) => (
+            {!packages.length && <Alert><AlertDescription>لا توجد باقات متاحة حالياً.</AlertDescription></Alert>}{packages.map((pkg) => (
               <div
                 key={pkg.credits}
-                onClick={() => { setSelectedPkg(pkg); setStep("payment"); }}
+                onClick={() => { if (!bankData?.available) { toast({ title: "التحويل البنكي غير متاح مؤقتاً", variant: "destructive" }); return; } setSelectedPkg(pkg); setStep("payment"); }}
                 className={`relative flex items-center justify-between p-4 rounded-2xl border cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-md ${pkg.badge ? "border-emerald-500/40 bg-emerald-500/5 ring-1 ring-emerald-500/20" : "border-border hover:border-emerald-500/30"}`}
                 data-testid={`pkg-${pkg.credits}`}
               >
@@ -213,8 +222,8 @@ export default function JobCredits() {
                 )}
                 <div>
                   <p className="font-bold text-foreground">{pkg.label}</p>
-                  <p className="text-xs text-muted-foreground">{pkg.perUnit} ريال للتقديم الواحد{pkg.credits > 1 ? ` — وفّر ${(15 - pkg.perUnit) * pkg.credits} ريال` : ""}</p>
-                  {pkg.credits === 50 && <p className="text-xs text-emerald-600 font-bold mt-0.5">+ سيرة ذاتية ATS مجانية</p>}
+                  <p className="text-xs text-muted-foreground">{pkg.perUnit} ريال للتقديم الواحد</p>
+                  
                 </div>
                 <div className="text-left">
                   <p className="text-xl font-black text-foreground">{pkg.price} <span className="text-sm font-medium text-muted-foreground">ريال</span></p>

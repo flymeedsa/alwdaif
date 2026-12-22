@@ -449,6 +449,7 @@ try {
     }
     if ($runtimePath === '/api/community/job-credits' && $runtimeMethod === 'GET') {
         $mid = $requireMember(); $statement = $runtimePdo->prepare('SELECT `balance`,`expires_at` FROM `job_application_credits` WHERE `member_id`=? LIMIT 1'); $statement->execute([$mid]); $row = $statement->fetch();
+        if($row && $row['expires_at']!==null && (int)$row['expires_at']<=$now)$row['balance']=0;
         $runtimeJson(200, $row ? $runtimeCamel($row) : ['balance' => 0, 'expiresAt' => null]); return true;
     }
     if ($runtimePath === '/api/community/my-job-applications' && $runtimeMethod === 'GET') {
@@ -460,8 +461,12 @@ try {
         $runtimeJson(200, array_map($runtimeCamel, $statement->fetchAll())); return true;
     }
     if ($runtimePath === '/api/cv-analysis/usage' && $runtimeMethod === 'GET') {
-        $mid = $requireMember(); $statement = $runtimePdo->prepare('SELECT COUNT(*) FROM `cv_analysis_history` WHERE `member_id`=?'); $statement->execute([$mid]);
-        $runtimeJson(200, ['used' => (int) $statement->fetchColumn(), 'limit' => 0]); return true;
+        $mid = $requireMember(); $statement = $runtimePdo->prepare('SELECT cv_analysis_used,cv_analysis_paid_credits,cv_analysis_paid_credits_expires_at FROM community_members WHERE id=?');$statement->execute([$mid]);$r=$statement->fetch();
+        $expired=$r['cv_analysis_paid_credits_expires_at']!==null&&(int)$r['cv_analysis_paid_credits_expires_at']<=$now;
+        $runtimeJson(200,['available'=>false,'freeUsed'=>(int)$r['cv_analysis_used'],'freeLimit'=>10,'paidCredits'=>$expired?0:(int)$r['cv_analysis_paid_credits'],'expiresAt'=>$r['cv_analysis_paid_credits_expires_at'],'isExpired'=>$expired]);return true;
+    }
+    if(preg_match('#^/api/(jobs|employer-jobs)/\d+/analyze-cv$#',$runtimePath)&&$runtimeMethod==='POST'){
+        $runtimeJson(503,['message'=>'خدمة تحليل السيرة الذاتية غير متاحة مؤقتاً. لم يتم خصم أي رصيد.']);return true;
     }
 
     return false;

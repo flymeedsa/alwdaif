@@ -52,14 +52,42 @@ try {
         $s=$pdo->prepare("SELECT 1 FROM community_moderator_requests WHERE member_id=? AND category_id=? AND status='pending'");$s->execute([$mid,$cid]);if($s->fetchColumn()){$json(409,['message'=>'Request already pending']);return true;}
         $s=$pdo->prepare("INSERT INTO community_moderator_requests (member_id,category_id,reason,status,created_at) VALUES (?,?,?,'pending',?)");$s->execute([$mid,$cid,$reason,(int)floor(microtime(true)*1000)]);$json(201,['success'=>true,'id'=>(int)$pdo->lastInsertId()]);return true;
     }
+    // Category-scoped moderation; never trust a role sent by the client.
+    if ((preg_match('#^/posts/(\d+)/(pin|lock|feature)$#',$route,$mod) && $method==='POST')
+        || (preg_match('#^/moderator/posts/(\d+)$#',$route,$mod) && $method==='DELETE')) {
+        $mid=$auth();$pid=(int)$mod[1];$action=$method==='DELETE'?'delete':$mod[2];
+        $field=['pin'=>'is_pinned','lock'=>'is_locked','feature'=>'is_featured'][$action]??null;
+        $permission=['pin'=>'can_pin_posts','lock'=>'can_lock_posts','feature'=>'can_feature_posts','delete'=>'can_manage_posts'][$action];
+        $pdo->beginTransaction();
+        $s=$pdo->prepare("SELECT * FROM community_posts WHERE id=? AND status='published' FOR UPDATE");$s->execute([$pid]);$post=$s->fetch();
+        if(!$post){$pdo->rollBack();$json(404,['message'=>'Post not found']);return true;}
+        $s=$pdo->prepare('SELECT role FROM community_members WHERE id=?');$s->execute([$mid]);$role=$s->fetchColumn();
+        $s=$pdo->prepare("SELECT cm.permission_id,p.is_active permission_active,p.`$permission` allowed FROM community_moderators cm LEFT JOIN community_moderator_permissions p ON p.id=cm.permission_id WHERE cm.member_id=? AND cm.is_active=1 AND (cm.category_id=? OR cm.category_id IS NULL)");
+        $s->execute([$mid,$post['category_id']]);$allowed=$role==='admin';
+        foreach($s->fetchAll() as $grant)if($grant['permission_id']===null||((int)$grant['permission_active']===1&&(int)$grant['allowed']===1))$allowed=true;
+        if(!$allowed){$pdo->rollBack();$json(403,['message'=>'Forbidden']);return true;}
+        $now=(int)floor(microtime(true)*1000);
+        if($action==='delete'){
+            $pdo->prepare("UPDATE community_posts SET status='trash',trashed_at=?,updated_at=? WHERE id=?")->execute([$now,$now,$pid]);
+            $pdo->prepare('UPDATE community_categories SET posts_count=GREATEST(posts_count-1,0) WHERE id=?')->execute([$post['category_id']]);
+            $pdo->prepare('UPDATE community_members SET posts_count=GREATEST(posts_count-1,0) WHERE id=?')->execute([$post['member_id']]);
+        }else{$pdo->prepare("UPDATE community_posts SET `$field`=?,updated_at=? WHERE id=?")->execute([(int)!$post[$field],$now,$pid]);}
+        $s=$pdo->prepare('SELECT * FROM community_posts WHERE id=?');$s->execute([$pid]);$row=$s->fetch();$pdo->commit();$json(200,$camel($row));return true;
+    }
     if ($route==='/posts' && $method==='GET') {
         $cid=isset($_GET['categoryId'])?(int)$_GET['categoryId']:0; $sql='SELECT p.*,m.`username`,m.`display_name`,m.`avatar`,m.`role`,c.`name` category_name,c.`slug` category_slug FROM `community_posts` p JOIN `community_members` m ON m.`id`=p.`member_id` LEFT JOIN `community_categories` c ON c.`id`=p.`category_id` WHERE p.`status`="published"'; $args=[];
         if($cid>0){$sql.=' AND p.`category_id`=?';$args[]=$cid;} $sql.=' ORDER BY p.`is_pinned` DESC,p.`created_at` DESC LIMIT 200'; $s=$pdo->prepare($sql);$s->execute($args);$json(200,array_map($camel,$s->fetchAll()));return true;
     }
     if (preg_match('#^/posts/(\d+)$#',$route,$m) && $method==='GET') { $s=$pdo->prepare('SELECT p.*,m.`username`,m.`display_name`,m.`avatar`,m.`role`,c.`name` category_name,c.`slug` category_slug FROM `community_posts` p JOIN `community_members` m ON m.`id`=p.`member_id` LEFT JOIN `community_categories` c ON c.`id`=p.`category_id` WHERE p.`id`=? AND p.`status`="published" LIMIT 1');$s->execute([(int)$m[1]]);$row=$s->fetch();if(!$row){$json(404,['message'=>'الموضوع غير موجود']);return true;}$pdo->prepare('UPDATE `community_posts` SET `views_count`=`views_count`+1 WHERE `id`=?')->execute([(int)$m[1]]);$row['views_count']=(int)$row['views_count']+1;$json(200,$camel($row));return true; }
-    if (preg_match('#^/posts/(\d+)/comments$#',$route,$m) && $method==='GET') { $s=$pdo->prepare('SELECT c.*,m.`username`,m.`display_name`,m.`avatar`,m.`role` FROM `community_comments` c JOIN `community_members` m ON m.`id`=c.`member_id` WHERE c.`post_id`=? AND c.`status`="published" ORDER BY c.`created_at`,c.`id`');$s->execute([(int)$m[1]]);$json(200,array_map($camel,$s->fetchAll()));return true; }
+    if (preg_match('#^/posts/(\d+)/comments$#',$route,$m) && $method==='GET') {
+        $s=$pdo->prepare("SELECT c.*,m.username,m.display_name,m.avatar,m.role,EXISTS(SELECT 1 FROM community_likes l WHERE l.comment_id=c.id AND l.member_id=?) is_liked FROM community_comments c JOIN community_members m ON m.id=c.member_id JOIN community_posts p ON p.id=c.post_id WHERE c.post_id=? AND c.status='published' AND p.status='published' ORDER BY c.created_at,c.id");
+        $s->execute([$memberId??0,(int)$m[1]]);$items=$s->fetchAll();$parents=[];$replies=[];
+        foreach($items as $row){$out=$camel($row);$out['isLiked']=(bool)$row['is_liked'];if($row['parent_id']===null)$parents[(int)$row['id']]=$out;else $replies[(int)$row['parent_id']][]=$out;}
+        foreach($parents as $id=>&$parent)$parent['replies']=$replies[$id]??[];unset($parent);
+        $json(200,array_values($parents));return true;
+    }
     if ($route==='/stats' && $method==='GET') { $out=[];foreach(['posts'=>'community_posts WHERE `status`="published"','comments'=>'community_comments WHERE `status`="published"','members'=>'community_members','categories'=>'community_categories WHERE `is_active`=1'] as $k=>$t)$out[$k.'Count']=(int)$pdo->query('SELECT COUNT(*) FROM '.$t)->fetchColumn();$json(200,$out);return true; }
-    if (preg_match('#^/member/(\d+)$#',$route,$m) && $method==='GET') { $s=$pdo->prepare('SELECT * FROM `community_members` WHERE `id`=? LIMIT 1');$s->execute([(int)$m[1]]);$row=$s->fetch();if(!$row){$json(404,['message'=>'العضو غير موجود']);return true;}$json(200,$camel($row));return true; }
+    if (preg_match('#^/member/(\d+)$#',$route,$m) && $method==='GET') { $s=$pdo->prepare('SELECT id,username,display_name,avatar,bio,role,rank_id,posts_count,comments_count,likes_received,is_verified,created_at FROM `community_members` WHERE `id`=? AND is_banned=0 LIMIT 1');$s->execute([(int)$m[1]]);$row=$s->fetch();if(!$row){$json(404,['message'=>'العضو غير موجود']);return true;}$json(200,$camel($row));return true; }
     if ($route==='/posts' && $method==='POST') {
         $mid=$auth();$body=json_decode(file_get_contents('php://input')?:'{}',true);$title=trim((string)($body['title']??''));$content=trim((string)($body['content']??''));$cid=(int)($body['categoryId']??0);
         if(mb_strlen($title,'UTF-8')<3||mb_strlen($content,'UTF-8')<3||$cid<1){$json(400,['message'=>'بيانات الموضوع غير صالحة']);return true;}

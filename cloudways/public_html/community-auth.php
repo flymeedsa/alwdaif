@@ -49,6 +49,48 @@ try {
         return $token;
     };
 
+    if (in_array($route,['/forgot-password','/reset-password'],true) && $method==='POST') {
+        $directory=($config['auth_state_dir']??dirname(__DIR__).'/private_html/auth-state').'/password-reset';
+        if(!is_dir($directory)&&!mkdir($directory,0700,true)&&!is_dir($directory))throw new RuntimeException('Reset storage unavailable');
+        $now=time();
+        if($route==='/forgot-password'){
+            $email=strtolower(trim((string)($body['email']??'')));
+            if(!filter_var($email,FILTER_VALIDATE_EMAIL)){$communityJson(400,['message'=>'بريد إلكتروني غير صالح']);return true;}
+            $key=$config['resend_api_key']??getenv('RESEND_API_KEY');$from=$config['resend_from']??getenv('RESEND_FROM');
+            if(!$key||!$from||!function_exists('curl_init')){$communityJson(503,['message'=>'استعادة كلمة المرور عبر البريد غير متاحة حالياً. تواصل مع الدعم الفني.']);return true;}
+            // Limit requests without revealing which addresses are registered.
+            $rate=$directory.'/rate-'.hash_hmac('sha256',$email,$config['token']);
+            $lock=fopen($rate,'c+');if(!$lock||!flock($lock,LOCK_EX))throw new RuntimeException('Reset rate limit unavailable');
+            $last=(int)stream_get_contents($lock);
+            if($last>$now-120){fclose($lock);$communityJson(200,['success'=>true]);return true;}
+            rewind($lock);ftruncate($lock,0);fwrite($lock,(string)$now);fclose($lock);
+            $s=$pdo->prepare('SELECT id,email,password FROM community_members WHERE email=? AND is_banned=0 LIMIT 1');$s->execute([$email]);$member=$s->fetch();
+            if(!$member){$communityJson(200,['success'=>true]);return true;}
+            $token=bin2hex(random_bytes(32));$file=$directory.'/'.hash_hmac('sha256',$token,$config['token']).'.json';
+            $record=['id'=>(int)$member['id'],'expires'=>$now+3600,'passwordVersion'=>hash('sha256',(string)$member['password'])];
+            if(file_put_contents($file,json_encode($record),LOCK_EX)===false)throw new RuntimeException('Reset storage unavailable');
+            chmod($file,0600);
+            $url=rtrim($config['site_url'],'/').'/community/reset-password?token='.$token;
+            $ch=curl_init('https://api.resend.com/emails');
+            curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>15,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$key,'Content-Type: application/json'],CURLOPT_POSTFIELDS=>json_encode(['from'=>$from,'to'=>[$email],'subject'=>'استعادة كلمة المرور','text'=>"رابط استعادة كلمة المرور صالح لمدة ساعة: ".$url],JSON_UNESCAPED_UNICODE)]);
+            curl_exec($ch);$code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);
+            if($code<200||$code>=300){unlink($file);$communityJson(503,['message'=>'تعذر إرسال البريد مؤقتاً']);return true;}
+            $communityJson(200,['success'=>true]);return true;
+        }
+        $token=$body['token']??'';$password=$body['password']??'';
+        if(!is_string($token)||!preg_match('/^[a-f0-9]{64}$/D',$token)||!is_string($password)||strlen($password)<8||strlen($password)>72){$communityJson(400,['message'=>'رابط أو كلمة مرور غير صالحة']);return true;}
+        $file=$directory.'/'.hash_hmac('sha256',$token,$config['token']).'.json';
+        $lock=is_file($file)?fopen($file,'r+'):false;
+        if(!$lock||!flock($lock,LOCK_EX)){$communityJson(400,['message'=>'الرابط غير صالح أو منتهي']);return true;}
+        $record=json_decode(stream_get_contents($lock),true);
+        if(!is_array($record)||($record['expires']??0)<$now){fclose($lock);$communityJson(400,['message'=>'الرابط غير صالح أو منتهي']);return true;}
+        $pdo->beginTransaction();$s=$pdo->prepare('SELECT password FROM community_members WHERE id=? AND is_banned=0 FOR UPDATE');$s->execute([$record['id']]);$old=$s->fetchColumn();
+        if($old===false||!hash_equals($record['passwordVersion'],hash('sha256',(string)$old))){$pdo->rollBack();fclose($lock);$communityJson(400,['message'=>'الرابط غير صالح أو مستخدم']);return true;}
+        $pdo->prepare('UPDATE community_members SET password=? WHERE id=?')->execute([password_hash($password,PASSWORD_BCRYPT),$record['id']]);
+        $pdo->prepare('DELETE FROM community_auth_tokens WHERE member_id=?')->execute([$record['id']]);$pdo->commit();
+        ftruncate($lock,0);fclose($lock);unlink($file);$communityJson(200,['success'=>true]);return true;
+    }
+
     if (preg_match('#^/check-username/([A-Za-z0-9]{1,40})$#', $route, $match) === 1 && $method === 'GET') {
         $username = $match[1];
         if (preg_match('/^[A-Za-z0-9]{5,12}$/', $username) !== 1) {

@@ -1,3 +1,9 @@
+import { randomBytes } from 'node:crypto';
+const qaPassword = process.env.QA_FIXTURE_PASSWORD;
+if (!qaPassword) throw new Error('QA_FIXTURE_PASSWORD is required');
+const temporaryPassword = () => randomBytes(24).toString('hex');
+const staffPassword = temporaryPassword();
+const changedPassword = temporaryPassword();
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const base='http://127.0.0.1:22861';
@@ -7,10 +13,10 @@ async function req(path, token, member=false, body, method=body?'POST':'GET') {
  const raw=await r.text(); let data;try{data=JSON.parse(raw)}catch{}
  return {status:r.status,data,raw,headers:r.headers};
 }
-const login=await req('/api/admin/login',null,false,{email:'super@qa.invalid',password:'Readiness-test-2026!'});
+const login=await req('/api/admin/login',null,false,{email:'super@qa.invalid',password:qaPassword});
 assert.equal(login.status,200);const admin=login.data.token;
 const suffix=Date.now().toString().slice(-8);
-const memberReg=await req('/api/community/register',null,false,{username:'smk'+suffix,email:'smoke'+suffix+'@example.invalid',displayName:'QA Smoke',phone:'0500000000',password:'Readiness-test-2026!'});
+const memberReg=await req('/api/community/register',null,false,{username:'smk'+suffix,email:'smoke'+suffix+'@example.invalid',displayName:'QA Smoke',phone:'0500000000',password:qaPassword});
 const member=memberReg.data?.token;
 assert.ok(member, 'synthetic member registration: '+memberReg.status+' '+JSON.stringify(memberReg.data));
 async function probe(path,kind,token=null,isMember=false) {
@@ -40,10 +46,10 @@ await check('member profile validates and only edits own fields',async()=>{
 });
 await check('member password change verifies current password and works on next login',async()=>{
  const path='/api/community/change-password';
- assert.equal((await req(path,member,true,{currentPassword:'wrong',newPassword:'QA-new-pass-2026!'},'PUT')).status,400);
- assert.equal((await req(path,member,true,{currentPassword:'Readiness-test-2026!',newPassword:'QA-new-pass-2026!'},'PUT')).status,200);
- assert.equal((await req('/api/community/login',null,true,{emailOrUsername:'smk'+suffix,password:'Readiness-test-2026!'})).status,401);
- assert.equal((await req('/api/community/login',null,true,{emailOrUsername:'smk'+suffix,password:'QA-new-pass-2026!'})).status,200);
+ assert.equal((await req(path,member,true,{currentPassword:'wrong',newPassword:changedPassword},'PUT')).status,400);
+ assert.equal((await req(path,member,true,{currentPassword:qaPassword,newPassword:changedPassword},'PUT')).status,200);
+ assert.equal((await req('/api/community/login',null,true,{emailOrUsername:'smk'+suffix,password:qaPassword})).status,401);
+ assert.equal((await req('/api/community/login',null,true,{emailOrUsername:'smk'+suffix,password:changedPassword})).status,200);
 });
 await check('media category, trash, restore, permanent record removal',async()=>{
  const created=await req('/api/admin/media',admin,false,{name:'QA media',filename:'qa.png',objectPath:'/qa.png',url:'/qa.png',category:'general'});
@@ -103,10 +109,49 @@ await check('community post lifecycle, replies, reactions and reports',async()=>
   assert.equal((await req(path+'/like',member,true,{})).data.liked,false);
   assert.equal((await req('/api/community/report',member,true,{postId:post.data.id,reason:'QA test report'})).status,201);
   assert.equal((await req('/api/community/report',member,true,{postId:post.data.id,reason:'QA repeat'})).status,409);
-  assert.equal((await req('/api/community/moderator-requests',member,true,{categoryId:cid,reason:'QA request'})).status,201);
+  const modRequest=await req('/api/community/moderator-requests',member,true,{categoryId:cid,reason:'QA request'});
+  assert.equal(modRequest.status,201);
+  assert.equal((await req(path+'/pin',member,true,{})).status,403);
+  assert.equal((await req('/api/admin/community/moderator-requests/'+modRequest.data.id,admin,false,{status:'approved'},'PUT')).status,200);
+  assert.equal((await req(path+'/pin',member,true,{})).data.isPinned,1);
+  assert.equal((await req(path+'/lock',member,true,{})).data.isLocked,1);
+  assert.equal((await req(path+'/comments',member,true,{content:'Locked comment'})).status,400);
+  assert.equal((await req(path+'/lock',member,true,{})).data.isLocked,0);
   assert.equal((await req(path,null,true,undefined,'DELETE')).status,401);
  } finally {assert.equal((await req(path,member,true,undefined,'DELETE')).status,200);}
  assert.equal((await req(path,member,true)).status,404);
+});
+await check('commerce: complete order only once, credit ledger, ownership and refund',async()=>{
+ const mid=memberReg.data.member.id;
+ const before=(await req('/api/community/job-credits',member,true)).data.balance;
+ const order=await req('/api/admin/service-orders',admin,false,{memberId:mid,serviceName:'QA credit package',serviceSlug:'job-credits',serviceVariant:'5 credits',amount:100,customerName:'QA',customerPhone:'0500000000',customerEmail:'qa@example.invalid',status:'pending'});
+ assert.equal(order.status,201,JSON.stringify(order.data));
+ const path='/api/admin/service-orders/'+order.data.id;
+ assert.equal((await req(path+'/status',member,true,{status:'completed'},'PATCH')).status,401);
+ assert.equal((await req(path+'/status',admin,false,{status:'completed'},'PATCH')).status,200);
+ assert.equal((await req(path+'/status',admin,false,{status:'completed'},'PATCH')).status,200);
+ assert.equal((await req('/api/community/job-credits',member,true)).data.balance,before+5);
+ assert.equal((await req(path+'/status',admin,false,{status:'pending'},'PATCH')).status,409);
+ assert.equal((await req(path,admin,false,undefined,'DELETE')).status,409);
+ assert.equal((await req('/api/admin/job-credits/deduct',admin,false,{memberId:mid,amount:999999})).status,400);
+ assert.equal((await req('/api/admin/job-credits/deduct',admin,false,{memberId:mid,amount:500})).status,409);
+ assert.equal((await req('/api/admin/cv-credits/add',admin,false,{memberId:mid,amount:3})).status,200);
+ assert.equal((await req('/api/admin/cv-credits/deduct',admin,false,{memberId:mid,amount:1})).status,200);
+ const listing=(await req('/api/admin/member-credits',admin)).data.find(x=>x.memberId===mid);
+ assert.equal(listing.jobCredits,before+5);assert.equal(listing.cvCredits,2);
+ assert.equal((await req('/api/admin/credit-adjustments/'+mid,admin)).data.length,3);
+ const job=await req('/api/admin/jobs',admin,false,{title:'QA application '+suffix,company:'QA company',category:'civil',date:'2026-12-22',applyUrl:'https://example.invalid/apply',sourceUrl:'https://example.invalid/source',status:'published',isActive:true});
+ assert.equal(job.status,201,JSON.stringify(job.data));
+ const apply=await req('/api/community/job-apply',member,true,{jobId:job.data.id,jobTitle:'FORGED',jobApplyUrl:'https://wrong.invalid'});
+ assert.equal(apply.status,201,JSON.stringify(apply.data));assert.equal(apply.data.jobTitle,job.data.title);assert.equal(apply.data.jobApplyUrl,'https://example.invalid/apply');
+ const repeat=await req('/api/community/job-apply',member,true,{jobId:job.data.id});
+ assert.equal(repeat.status,200);assert.equal(repeat.data.id,apply.data.id);
+ assert.equal((await req('/api/community/job-credits',member,true)).data.balance,before+4);
+ const appPath='/api/admin/job-applications/'+apply.data.id+'/status';
+ assert.equal((await req(appPath,admin,false,{status:'failed'},'PATCH')).status,200);
+ assert.equal((await req(appPath,admin,false,{status:'failed'},'PATCH')).status,200);
+ assert.equal((await req('/api/community/job-credits',member,true)).data.balance,before+5);
+ assert.equal((await req(appPath,admin,false,{status:'pending'},'PATCH')).status,409);
 });
 fs.mkdirSync('docs/readiness',{recursive:true});
 fs.writeFileSync('docs/readiness/audit-smoke.json',JSON.stringify(rows,null,2));

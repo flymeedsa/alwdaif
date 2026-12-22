@@ -205,7 +205,7 @@ export default function EmployerJobDetail() {
     atsIssues: string[];
   } | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [analysisUsage, setAnalysisUsage] = useState<{ paidCredits: number; freeUsed: number; freeLimit: number } | null>(null);
+  const [analysisUsage, setAnalysisUsage] = useState<{ paidCredits: number; freeUsed: number; freeLimit: number; available?: boolean } | null>(null);
 
   function getCommunityToken() {
     try { return localStorage.getItem("communityToken"); } catch { return null; }
@@ -223,6 +223,10 @@ export default function EmployerJobDetail() {
 
   async function handleAnalyzeCV() {
     if (!cvFile || !id) return;
+    if (analysisUsage?.available === false) {
+      setAnalysisError("خدمة التحليل غير متاحة مؤقتاً، لن يتم خصم أي رصيد.");
+      return;
+    }
     setAnalyzing(true);
     setAnalysisResult(null);
     setAnalysisError(null);

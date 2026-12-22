@@ -125,6 +125,37 @@ try {
     foreach ($pdo->query('SHOW COLUMNS FROM `' . $table . '`')->fetchAll() as $column) $columns[(string) $column['Field']] = true;
     $id = isset($parts[$idPartIndex]) && ctype_digit($parts[$idPartIndex]) ? (int) $parts[$idPartIndex] : null;
     $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    // Role and moderation grants are security-sensitive, not ordinary edits.
+    if (in_array($resource,['community/moderators','community/moderator-permissions','community/moderator-requests'],true) &&
+        $method!=='GET' && !alwdaifIsSuperAdmin($guardAdmin['role']??null)) {
+        $sendContentJson(403,['message'=>'Forbidden']);return true;
+    }
+    if ($resource==='community/moderator-requests' && $id!==null && $method==='PUT') {
+        $body=json_decode(file_get_contents('php://input')?:'{}',true);
+        $status=$body['status']??'';
+        if(!in_array($status,['approved','rejected'],true)){$sendContentJson(400,['message'=>'Invalid status']);return true;}
+        $pdo->beginTransaction();
+        $s=$pdo->prepare('SELECT * FROM community_moderator_requests WHERE id=? FOR UPDATE');$s->execute([$id]);$row=$s->fetch();
+        if(!$row){$pdo->rollBack();$sendContentJson(404,['message'=>'Not found']);return true;}
+        if($row['status']!=='pending' && $row['status']!==$status){$pdo->rollBack();$sendContentJson(409,['message'=>'Request already resolved']);return true;}
+        if($row['status']==='pending'){
+            $now=(int)floor(microtime(true)*1000);
+            if($status==='approved'){
+                $s=$pdo->prepare('SELECT id FROM community_members WHERE id=? AND is_banned=0 FOR UPDATE');$s->execute([$row['member_id']]);
+                if(!$s->fetchColumn()){$pdo->rollBack();$sendContentJson(409,['message'=>'Member unavailable']);return true;}
+                $s=$pdo->prepare('SELECT id FROM community_categories WHERE id=? AND is_active=1');$s->execute([$row['category_id']]);
+                if(!$s->fetchColumn()){$pdo->rollBack();$sendContentJson(409,['message'=>'Category unavailable']);return true;}
+                $s=$pdo->prepare('SELECT id FROM community_moderators WHERE member_id=? AND category_id=? AND is_active=1');$s->execute([$row['member_id'],$row['category_id']]);
+                if(!$s->fetchColumn())$pdo->prepare('INSERT INTO community_moderators (member_id,category_id,is_active,assigned_by,created_at) VALUES (?,?,1,?,?)')->execute([$row['member_id'],$row['category_id'],$payload['adminId'],$now]);
+                $pdo->prepare("UPDATE community_members SET role='moderator' WHERE id=? AND role<>'admin'")->execute([$row['member_id']]);
+            }
+            $pdo->prepare('UPDATE community_moderator_requests SET status=?,resolved_by=?,resolved_at=? WHERE id=?')->execute([$status,$payload['adminId'],$now,$id]);
+        }
+        $s=$pdo->prepare('SELECT * FROM community_moderator_requests WHERE id=?');$s->execute([$id]);$row=$s->fetch();$pdo->commit();$sendContentJson(200,$normalizeContentRow($row));return true;
+    }
+    if ($resource==='community/moderator-requests' && $method!=='GET') {
+        $sendContentJson(405,['message'=>'Use request resolution endpoint']);return true;
+    }
     if ($mediaAction) {
         if ($parts[2] === 'restore' && $method === 'POST') {
             $statement = $pdo->prepare('UPDATE `media` SET `deleted_at`=NULL WHERE `id`=? AND `deleted_at` IS NOT NULL');

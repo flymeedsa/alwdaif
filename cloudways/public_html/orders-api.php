@@ -1,13 +1,22 @@
 <?php
 declare(strict_types=1);
 $oPath=parse_url($_SERVER['REQUEST_URI']??'/',PHP_URL_PATH)?:'/';
-if(!(($oPath==='/api/services')||strpos($oPath,'/api/service-orders')===0||$oPath==='/api/community/my-orders'))return false;
+if(!(($oPath==='/api/services')||strpos($oPath,'/api/service-orders')===0||$oPath==='/api/community/my-orders'||$oPath==='/api/store/bank-transfer'))return false;
 $oMethod=strtoupper($_SERVER['REQUEST_METHOD']??'GET');$oJson=static function(int $s,$v):void{http_response_code($s);header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');echo json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);};
 $oCamel=static function(array $r):array{$out=[];foreach($r as $k=>$v){$k=preg_replace_callback('/_([a-z])/',static fn($m)=>strtoupper($m[1]),$k)??$k;$out[$k]=$v;}return$out;};
 try{$c=require dirname(__DIR__).'/private_html/alwdaif-migration-config.php';$pdo=new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',$c['host'],$c['port'],$c['database']),$c['username'],$c['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
  if($oPath==='/api/services'&&$oMethod==='GET'){$rows=$pdo->query('SELECT * FROM `services` WHERE `is_active`=1 ORDER BY `sort_order`,`id`')->fetchAll();$oJson(200,array_map($oCamel,$rows));return true;}
  $token=trim((string)($_SERVER['HTTP_X_COMMUNITY_TOKEN']??''));$mid=null;if($token!==''){$s=$pdo->prepare('SELECT t.`member_id` FROM `community_auth_tokens` t JOIN `community_members` m ON m.`id`=t.`member_id` WHERE m.`is_banned`=0 AND `token_hash`=? AND `expires_at`>? LIMIT 1');$s->execute([hash('sha256',$token),(int)floor(microtime(true)*1000)]);$v=$s->fetchColumn();if($v!==false)$mid=(int)$v;}
  if(!$mid){$oJson(401,['message'=>'يجب تسجيل الدخول أولاً']);return true;}
+ $bank=$c['bank_transfer']??null;
+ if(!is_array($bank)){
+  $s=$pdo->prepare("SELECT value FROM site_settings WHERE `key`='BANK_TRANSFER_DETAILS'");$s->execute();$bank=json_decode((string)$s->fetchColumn(),true);
+ }
+ $bankReady=is_array($bank);
+ foreach(['bankName','accountNumber','iban','accountHolder'] as $field)if(!is_string($bank[$field]??null)||trim($bank[$field])==='')$bankReady=false;
+ if($oPath==='/api/store/bank-transfer'&&$oMethod==='GET'){
+  $oJson(200,$bankReady?['available'=>true,'bank'=>array_intersect_key($bank,array_flip(['bankName','accountNumber','iban','accountHolder']))]:['available'=>false]);return true;
+ }
  if($oPath==='/api/community/my-orders'&&$oMethod==='GET'){$s=$pdo->prepare('SELECT * FROM `service_orders` WHERE `member_id`=? ORDER BY `created_at` DESC');$s->execute([$mid]);$oJson(200,array_map($oCamel,$s->fetchAll()));return true;}
  if($oPath==='/api/service-orders'&&$oMethod==='POST'){
   $b=json_decode(file_get_contents('php://input')?:'{}',true);
@@ -27,6 +36,16 @@ try{$c=require dirname(__DIR__).'/private_html/alwdaif-migration-config.php';$pd
    $amount=$matches[0]['price']??null;
   }elseif($variantName!==''){$oJson(400,['message'=>'الباقة غير متاحة']);return true;}
   if(filter_var($amount,FILTER_VALIDATE_INT)===false||(int)$amount<0){$oJson(409,['message'=>'سعر الخدمة غير متاح']);return true;}
+  if($slug==='cv-analysis-credits'){$oJson(503,['message'=>'خدمة تحليل السيرة الذاتية غير متاحة مؤقتاً']);return true;}
+  if((int)$amount>0&&!$bankReady){$oJson(503,['message'=>'التحويل البنكي غير متاح مؤقتاً']);return true;}
+  // Only an existing receipt uploaded by this member may be attached.
+  $receipt=trim($b['receiptUrl']??'');
+  if((int)$amount>0 || $receipt!==''){
+   if(!preg_match('#^/api/private-uploads/(member-'.$mid.'/\d{4}/(?:0[1-9]|1[0-2])/[a-f0-9]{40}\.(?:jpg|png|webp|gif|pdf))/file$#D',$receipt,$receiptMatch)
+      || !is_file(dirname(__DIR__).'/private_html/uploads/'.$receiptMatch[1])){
+    $oJson(400,['message'=>'يرجى رفع إيصال التحويل الخاص بك']);return true;
+   }
+  }
   // Amount and product name are resolved server-side; a client cannot set the price.
   $now=(int)floor(microtime(true)*1000);$num='ORD-'.strtoupper(bin2hex(random_bytes(12)));
   $s=$pdo->prepare('INSERT INTO `service_orders` (`member_id`,`order_number`,`service_slug`,`service_name`,`service_variant`,`amount`,`customer_name`,`customer_phone`,`customer_email`,`receipt_url`,`payment_method`,`status`,`notes`,`created_at`,`updated_at`) VALUES (?,?,?,?,?,?,?,?,?,?,"bank_transfer","pending",?,?,?)');

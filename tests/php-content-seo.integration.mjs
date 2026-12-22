@@ -1,8 +1,14 @@
+import { randomBytes } from 'node:crypto';
+const qaPassword = process.env.QA_FIXTURE_PASSWORD;
+if (!qaPassword) throw new Error('QA_FIXTURE_PASSWORD is required');
+const temporaryPassword = () => randomBytes(24).toString('hex');
+const staffPassword = temporaryPassword();
+const changedPassword = temporaryPassword();
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const base='http://127.0.0.1:22861';
 const results=[];
-const login=await fetch(base+'/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'super@qa.invalid',password:'Readiness-test-2026!'})});
+const login=await fetch(base+'/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'super@qa.invalid',password:qaPassword})});
 assert.equal(login.status,200);
 const {token}=await login.json();
 async function api(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Admin-Token':token},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json()};}

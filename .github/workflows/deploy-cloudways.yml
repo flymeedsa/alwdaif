@@ -63,6 +63,7 @@ jobs:
       - name: Run regression and isolated database tests
         run: |
           set -euo pipefail
+          export QA_FIXTURE_PASSWORD="$(openssl rand -hex 24)"
           node --test tests/admin-auth.test.mjs tests/job-sorting.test.mjs
           node scripts/build-route-manifest.mjs --check
           for file in cloudways/public_html/*.php; do php -l "$file"; done
