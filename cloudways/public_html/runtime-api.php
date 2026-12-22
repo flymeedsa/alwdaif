@@ -147,8 +147,8 @@ try {
         $runtimeJson(200, array_map($runtimeCamel, $rows)); return true;
     }
     if ($runtimePath === '/api/ads/smart' && $runtimeMethod === 'GET') {
-        $rows = $runtimePdo->query('SELECT * FROM `ads` WHERE `is_active`=1 AND `deleted_at` IS NULL ORDER BY `priority` DESC, RAND() LIMIT 3')->fetchAll();
-        $runtimeJson(200, array_map($runtimeCamel, $rows)); return true;
+        $ad = $runtimePdo->query('SELECT * FROM `ads` WHERE `is_active`=1 AND `deleted_at` IS NULL ORDER BY `priority` DESC, RAND() LIMIT 1')->fetch();
+        $runtimeJson(200, $ad === false ? null : $runtimeCamel($ad)); return true;
     }
     if (preg_match('#^/api/announcements/(\d+)$#', $runtimePath, $match) === 1 && $runtimeMethod === 'GET') {
         $statement = $runtimePdo->prepare("SELECT * FROM `announcements` WHERE `id`=? AND `status`='published' LIMIT 1");
