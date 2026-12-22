@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/public-content-queries.php';
+require_once __DIR__ . '/auth-policy.php';
+
 /** Read-only MariaDB API used to validate parity before switching production routes. */
 
 $localPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
@@ -15,6 +18,7 @@ $isPublicLocalRoute = in_array($localPath, $publicLocalRoutes, true)
     || preg_match('#^/api/(jobs|blog)/\d+$#', $localPath) === 1
     || preg_match('#^/api/pages/[^/]+$#', $localPath) === 1;
 if (!$isQaRoute && !$isPublicLocalRoute) return false;
+if (!in_array(strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET'), ['GET', 'HEAD'], true)) return false;
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -25,7 +29,6 @@ $camelize = static function (string $value): string {
 $normalize = static function (array $row) use ($camelize): array {
     $result = [];
     foreach ($row as $key => $value) {
-        if (is_string($value) && preg_match('/^-?[0-9]+$/', $value) === 1) $value = (int) $value;
         $result[$camelize((string) $key)] = $value;
     }
     return $result;
@@ -54,7 +57,6 @@ try {
 
     $simpleRoutes = [
         '/categories' => ['categories', '`sort_order` ASC, `id` ASC'],
-        '/organizations' => ['organizations', '`id` ASC'],
         '/organization-types' => ['organization_types', '`id` ASC'],
         '/blog-categories' => ['blog_categories', '`sort_order` ASC, `id` ASC'],
         '/services' => ['services', '`sort_order` ASC, `id` ASC'],
@@ -62,6 +64,18 @@ try {
         '/faq' => ['faq_items', '`sort_order` ASC, `id` ASC'],
         '/community/ranks' => ['member_ranks', '`sort_order` ASC, `id` ASC'],
     ];
+    if ($route === '/organizations') {
+        $rows = $pdo->query(
+            'SELECT o.*,
+                    (SELECT COUNT(*) FROM `organization_follows` f WHERE f.`organization_id` = o.`id`) AS `follower_count`
+             FROM `organizations` o
+             ORDER BY o.`id` ASC'
+        )->fetchAll();
+        $mapped = array_map($normalize, $rows);
+        $totalFollowers = array_sum(array_map(static fn(array $row): int => (int) ($row['followerCount'] ?? 0), $mapped));
+        $respond(200, ['orgs' => $mapped, 'totalFollowers' => $totalFollowers]);
+        return true;
+    }
     if (isset($simpleRoutes[$route])) {
         [$table, $order] = $simpleRoutes[$route];
         $rows = $pdo->query('SELECT * FROM `' . $table . '` ORDER BY ' . $order)->fetchAll();
@@ -70,7 +84,7 @@ try {
     }
 
     if ($route === '/jobs' || $route === '/jobs/featured') {
-        $where = ['j.`trashed_at` IS NULL'];
+        $where = ['j.`trashed_at` IS NULL', "j.`status` = 'published'"];
         $params = [];
         if ($route === '/jobs/featured') $where[] = 'j.`is_featured` = 1';
         if (isset($_GET['category']) && $_GET['category'] !== '' && $_GET['category'] !== 'all') {
@@ -82,13 +96,26 @@ try {
         }
         $statement = $pdo->prepare('SELECT j.* FROM `jobs` j WHERE ' . implode(' AND ', $where) . ' ORDER BY j.`is_featured` DESC, j.`created_at` DESC, j.`id` DESC');
         $statement->execute($params);
-        $respond(200, array_map($normalize, $statement->fetchAll()));
+        $respond(200, array_map($normalize, alwdaifAttachJobOrganizations($pdo, $statement->fetchAll())));
         return true;
     }
     if (preg_match('#^/jobs/(\d+)$#', $route, $match) === 1) {
-        $statement = $pdo->prepare('SELECT * FROM `jobs` WHERE `id` = ? AND `trashed_at` IS NULL LIMIT 1');
+        if (($_GET['isResult'] ?? '') === 'true') {
+            $statement = $pdo->prepare("SELECT * FROM `results` WHERE `id`=? AND `trashed_at` IS NULL AND `status`='published' LIMIT 1");
+            $statement->execute([(int)$match[1]]); $row = $statement->fetch();
+            if (!$row) { $respond(404, ['message'=>'Result not found']); return true; }
+            $result = $normalize($row);
+            $result = array_merge($result, ['company'=>$row['org'], 'description'=>$row['details'], 'applyUrl'=>$row['inquiry_url'], 'sourceUrl'=>$row['inquiry_url'], 'category'=>'results', 'isResult'=>true, 'isFeatured'=>false, 'organization'=>null]);
+            if ($row['organization_id']) {
+                $organization = $pdo->prepare('SELECT * FROM `organizations` WHERE `id`=?');
+                $organization->execute([$row['organization_id']]); $org = $organization->fetch();
+                if ($org) $result['organization'] = $normalize($org);
+            }
+            $respond(200, $result); return true;
+        }
+        $statement = $pdo->prepare("SELECT * FROM `jobs` WHERE `id` = ? AND `trashed_at` IS NULL AND `status`='published' LIMIT 1");
         $statement->execute([(int) $match[1]]); $row = $statement->fetch();
-        $respond($row ? 200 : 404, $row ? $normalize($row) : ['message' => 'Job not found']);
+        $respond($row ? 200 : 404, $row ? $normalize(alwdaifAttachJobOrganizations($pdo, [$row])[0]) : ['message' => 'Job not found']);
         return true;
     }
     if ($route === '/blog') {
@@ -97,18 +124,17 @@ try {
         return true;
     }
     if (preg_match('#^/blog/(\d+)$#', $route, $match) === 1) {
-        $statement = $pdo->prepare('SELECT * FROM `blog_posts` WHERE `id` = ? AND `trashed_at` IS NULL LIMIT 1');
-        $statement->execute([(int) $match[1]]); $row = $statement->fetch();
+        $row = alwdaifPublicBlogPost($pdo, (int) $match[1]);
         $respond($row ? 200 : 404, $row ? $normalize($row) : ['message' => 'Post not found']);
         return true;
     }
     if ($route === '/employer-jobs') {
-        $rows = $pdo->query('SELECT * FROM `employer_jobs` ORDER BY `created_at` DESC, `id` DESC')->fetchAll();
+        $rows = alwdaifPublicEmployerJobs($pdo);
         $respond(200, array_map($normalize, $rows));
         return true;
     }
     if ($route === '/results') {
-        $rows = $pdo->query('SELECT * FROM `results` WHERE `trashed_at` IS NULL ORDER BY `created_at` DESC, `id` DESC')->fetchAll();
+        $rows = $pdo->query("SELECT * FROM `results` WHERE `trashed_at` IS NULL AND `status`='published' ORDER BY `created_at` DESC, `id` DESC")->fetchAll();
         $respond(200, array_map($normalize, $rows));
         return true;
     }
@@ -118,7 +144,8 @@ try {
         return true;
     }
     if ($route === '/announcements') {
-        $rows = $pdo->query("SELECT * FROM `announcements` WHERE `status` = 'published' ORDER BY `created_at` DESC")->fetchAll();
+        $member = alwdaifMemberIdentity($pdo, trim((string) ($_SERVER['HTTP_X_COMMUNITY_TOKEN'] ?? '')));
+        $rows = alwdaifVisibleAnnouncements($pdo, $member !== null);
         $respond(200, array_map($normalize, $rows));
         return true;
     }

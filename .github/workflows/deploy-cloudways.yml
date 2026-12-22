@@ -8,6 +8,8 @@ on:
       - "application/**"
       - "cloudways/public_html/**"
       - "cloudways/deploy_release.py"
+      - "tests/**"
+      - "scripts/build-route-manifest.mjs"
       - ".github/workflows/deploy-cloudways.yml"
 
 concurrency:
@@ -21,6 +23,19 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment: production
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: readiness-local-only
+          MARIADB_ROOT_HOST: "%"
+        ports:
+          - 33317:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
 
@@ -45,6 +60,32 @@ jobs:
           BASE_PATH: "/"
         run: pnpm --filter @workspace/alwdaif build
 
+      - name: Run regression and isolated database tests
+        run: |
+          set -euo pipefail
+          node --test tests/admin-auth.test.mjs tests/job-sorting.test.mjs
+          node scripts/build-route-manifest.mjs --check
+          for file in cloudways/public_html/*.php; do php -l "$file"; done
+          if ! php -m | grep -qi '^pdo_mysql$' || ! php -m | grep -qi '^pdo_sqlite$' || ! php -m | grep -qi '^mbstring$'; then
+            sudo apt-get update -q
+            sudo apt-get install -y php-mysql php-sqlite3 php-mbstring
+          fi
+          php tests/auth-policy.php
+          php tests/public-content-queries.php
+          php tests/php-fixture/bootstrap.php
+          mkdir -p docs/readiness "$RUNNER_TEMP/qa-site/public_html" "$RUNNER_TEMP/qa-site/private_html"
+          cp cloudways/public_html/*.php cloudways/public_html/frontend-routes.json "$RUNNER_TEMP/qa-site/public_html/"
+          cp tests/php-fixture/config.php "$RUNNER_TEMP/qa-site/private_html/alwdaif-migration-config.php"
+          cp -R application/artifacts/alwdaif/dist/public/. "$RUNNER_TEMP/qa-site/public_html/"
+          cp application/artifacts/alwdaif/dist/public/index.html "$RUNNER_TEMP/qa-site/public_html/spa-index.html"
+          php -S 127.0.0.1:22861 -t "$RUNNER_TEMP/qa-site/public_html" tests/php-fixture/router.php > "$RUNNER_TEMP/qa-php.log" 2>&1 &
+          qa_pid=$!
+          trap 'kill "$qa_pid" || true' EXIT
+          curl --fail --silent --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:22861/api/_cloudways/health | python -c 'import sys,json; assert json.load(sys.stdin)["status"]=="ok"'
+          node tests/php-runtime.integration.mjs
+          node tests/php-content-seo.integration.mjs
+          node tests/php-audit-smoke.integration.mjs
+
       - name: Validate independent release
         run: |
           if grep -RIE "barqiyat\.chatgpt\.site|spock\.replit\.dev|UPSTREAM_ORIGIN" application/artifacts/alwdaif/dist/public cloudways/public_html; then
@@ -67,8 +108,10 @@ jobs:
           PRODUCTION_URL: ${{ vars.CLOUDWAYS_PRODUCTION_URL }}
         run: |
           url="${PRODUCTION_URL:-https://phpstack-564460-6624296.cloudwaysapps.com}"
-          curl --fail --silent --show-error --retry 5 --retry-delay 5 "$url/api/_cloudways/health" | grep '"status":"ok"'
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 "$url/api/_cloudways/health" | python -c 'import sys,json; assert json.load(sys.stdin)["status"]=="ok"'
           curl --fail --silent --show-error --retry 5 --retry-delay 5 "$url/" | grep '/assets/index-'
+          curl --fail --silent --show-error "$url/api/ads/smart" | python -c 'import sys,json; value=json.load(sys.stdin); assert value is None or isinstance(value,dict)'
           if curl --fail --silent "$url/" | grep -E "barqiyat\.chatgpt\.site|spock\.replit\.dev"; then
             echo "Production HTML still references the previous environment" >&2
             exit 1

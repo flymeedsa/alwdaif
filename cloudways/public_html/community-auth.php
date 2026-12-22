@@ -20,7 +20,6 @@ $communityMember = static function (array $member): array {
     unset($member['password']);
     $result = [];
     foreach ($member as $key => $value) {
-        if (is_string($value) && preg_match('/^-?[0-9]+$/', $value) === 1) $value = (int) $value;
         $camel = preg_replace_callback('/_([a-z])/', static fn(array $match): string => strtoupper($match[1]), (string) $key) ?? $key;
         $result[$camel] = $value;
     }
@@ -94,6 +93,59 @@ try {
         $statement = $pdo->prepare('SELECT m.* FROM `community_auth_tokens` t JOIN `community_members` m ON m.`id` = t.`member_id` WHERE t.`token_hash` = ? AND t.`expires_at` > ? AND m.`is_banned` = 0 LIMIT 1');
         $statement->execute([hash('sha256', $token), (int) floor(microtime(true) * 1000)]); $member = $statement->fetch();
         $communityJson(200, $member ? ['authenticated' => true, 'member' => $communityMember($member)] : ['authenticated' => false]); return true;
+    }
+
+    if (in_array($route, ['/profile', '/change-password'], true) && $method === 'PUT') {
+        if (!is_array($body)) { $communityJson(400, ['message'=>'Invalid request']); return true; }
+        $token = $getToken();
+        $statement = $pdo->prepare('SELECT m.* FROM `community_auth_tokens` t JOIN `community_members` m ON m.`id`=t.`member_id` WHERE t.`token_hash`=? AND t.`expires_at`>? AND m.`is_banned`=0 LIMIT 1');
+        $statement->execute([hash('sha256', $token), (int) floor(microtime(true)*1000)]);
+        $member = $statement->fetch();
+        if (!$member) { $communityJson(401, ['message'=>'Unauthorized']); return true; }
+        $memberId = (int) $member['id'];
+        if ($route === '/change-password') {
+            $current = $body['currentPassword'] ?? null;
+            $new = $body['newPassword'] ?? null;
+            $stored = (string) ($member['password'] ?? '');
+            if (!is_string($current) || $stored === '' || !(str_starts_with($stored, '$2') ? password_verify($current, $stored) : hash_equals($stored, $current))) {
+                $communityJson(400, ['message'=>'Current password is incorrect']); return true;
+            }
+            if (!is_string($new) || strlen($new)<6 || strlen($new)>72 || str_contains($new, "\0")) {
+                $communityJson(400, ['message'=>'Invalid new password']); return true;
+            }
+            $pdo->prepare('UPDATE `community_members` SET `password`=? WHERE `id`=?')->execute([password_hash($new, PASSWORD_BCRYPT), $memberId]);
+            $pdo->prepare('DELETE FROM `community_auth_tokens` WHERE `member_id`=? AND `token_hash`<>?')->execute([$memberId, hash('sha256', $token)]);
+            $communityJson(200, ['success'=>true]); return true;
+        }
+        $fields = [];
+        foreach (['displayName'=>'display_name', 'bio'=>'bio', 'avatar'=>'avatar', 'phone'=>'phone'] as $key=>$column) {
+            if (!array_key_exists($key, $body)) continue;
+            if (!is_string($body[$key])) { $communityJson(400, ['message'=>'Invalid profile field']); return true; }
+            $value = trim($body[$key]);
+            if (($key==='displayName' && (mb_strlen($value)<2 || mb_strlen($value)>100))
+                || ($key==='bio' && mb_strlen($value)>2000)
+                || ($key==='phone' && $value!=='' && !preg_match('/^05[0-9]{8}$/', $value))) {
+                $communityJson(400, ['message'=>'Invalid profile field']); return true;
+            }
+            if ($key==='avatar' && $value!=='' && !preg_match('#^(?:https?://|/(?!/))#i', $value)) {
+                if (strlen($value)>2800000 || !preg_match('#^data:image/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$#D', $value, $image)) {
+                    $communityJson(400, ['message'=>'Invalid avatar']); return true;
+                }
+                $bytes=base64_decode($image[2], true);
+                $info=$bytes!==false ? @getimagesizefromstring($bytes) : false;
+                if (!$info || strlen($bytes)>2097152 || $info['mime']!=='image/'.$image[1]) {
+                    $communityJson(400, ['message'=>'Invalid avatar']); return true;
+                }
+            }
+            $fields[$column]=$value;
+        }
+        if ($fields) {
+            $assignments=implode(',', array_map(static fn($key)=>'`'.$key.'`=?', array_keys($fields)));
+            $pdo->prepare('UPDATE `community_members` SET '.$assignments.' WHERE `id`=?')->execute([...array_values($fields),$memberId]);
+        }
+        $statement=$pdo->prepare('SELECT * FROM `community_members` WHERE `id`=?');
+        $statement->execute([$memberId]);
+        $communityJson(200, ['success'=>true,'member'=>$communityMember($statement->fetch())]); return true;
     }
 
     if ($route === '/logout' && $method === 'POST') {

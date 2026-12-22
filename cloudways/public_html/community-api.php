@@ -14,8 +14,13 @@ $camel = static function (array $row): array {
     unset($row['password'], $row['email'], $row['phone']); $out = [];
     foreach ($row as $key => $value) {
         $name = preg_replace_callback('/_([a-z])/', static fn(array $m): string => strtoupper($m[1]), (string) $key) ?? $key;
-        if (is_string($value) && preg_match('/^-?[0-9]+$/', $value)) $value = (int) $value;
         $out[$name] = $value;
+    }
+    if (isset($row['member_id'], $row['username'])) {
+        $out['member'] = ['id'=>(int)$row['member_id'], 'username'=>$row['username'], 'displayName'=>$row['display_name']??null, 'avatar'=>$row['avatar']??null, 'role'=>$row['role']??null];
+    }
+    if (isset($row['category_id'], $row['category_name'])) {
+        $out['category'] = ['id'=>(int)$row['category_id'], 'name'=>$row['category_name'], 'slug'=>$row['category_slug']??null];
     }
     return $out;
 };
@@ -23,11 +28,30 @@ try {
     $config = require dirname(__DIR__) . '/private_html/alwdaif-migration-config.php';
     $pdo = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $config['host'], $config['port'], $config['database']), $config['username'], $config['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
     $memberId = null; $token = trim((string) ($_SERVER['HTTP_X_COMMUNITY_TOKEN'] ?? ''));
-    if ($token !== '') { $s=$pdo->prepare('SELECT `member_id` FROM `community_auth_tokens` WHERE `token_hash`=? AND `expires_at`>? LIMIT 1'); $s->execute([hash('sha256',$token),(int)floor(microtime(true)*1000)]); $v=$s->fetchColumn(); if($v!==false)$memberId=(int)$v; }
+    if ($token !== '') { $s=$pdo->prepare('SELECT t.`member_id` FROM `community_auth_tokens` t JOIN `community_members` m ON m.`id`=t.`member_id` WHERE m.`is_banned`=0 AND `token_hash`=? AND `expires_at`>? LIMIT 1'); $s->execute([hash('sha256',$token),(int)floor(microtime(true)*1000)]); $v=$s->fetchColumn(); if($v!==false)$memberId=(int)$v; }
     $auth = static function () use (&$memberId,$json): int { if(!$memberId){$json(401,['message'=>'يجب تسجيل الدخول أولاً']);exit;} return $memberId; };
 
     if ($route==='/categories' && $method==='GET') { $rows=$pdo->query('SELECT * FROM `community_categories` WHERE `is_active`=1 ORDER BY `sort_order`,`id`')->fetchAll(); $json(200,array_map($camel,$rows)); return true; }
     if ($route==='/ranks' && $method==='GET') { $rows=$pdo->query('SELECT * FROM `member_ranks` WHERE `is_active`=1 ORDER BY `sort_order`,`id`')->fetchAll(); $json(200,array_map($camel,$rows)); return true; }
+    if ($route==='/report' && $method==='POST') {
+        $mid=$auth(); $body=json_decode(file_get_contents('php://input')?:'{}',true)?:[];
+        $reason=trim((string)($body['reason']??'')); $details=trim((string)($body['details']??''));
+        $targets=['postId'=>['community_posts','post_id'],'commentId'=>['community_comments','comment_id'],'memberId'=>['community_members','member_id']];
+        $selected=array_filter($targets,static fn($key)=>isset($body[$key])&&(int)$body[$key]>0,ARRAY_FILTER_USE_KEY);
+        if(count($selected)!==1||$reason===''||mb_strlen($reason)>200||mb_strlen($details)>3000){$json(400,['message'=>'Invalid report']);return true;}
+        $key=array_key_first($selected);[$table,$column]=$selected[$key];$target=(int)$body[$key];
+        $s=$pdo->prepare("SELECT 1 FROM `$table` WHERE id=?");$s->execute([$target]);if(!$s->fetchColumn()){$json(404,['message'=>'Report target not found']);return true;}
+        $s=$pdo->prepare("SELECT 1 FROM community_reports WHERE reporter_id=? AND `$column`=? AND status='pending'");$s->execute([$mid,$target]);if($s->fetchColumn()){$json(409,['message'=>'Report already pending']);return true;}
+        $s=$pdo->prepare("INSERT INTO community_reports (reporter_id,`$column`,reason,details,status,created_at) VALUES (?,?,?,?,'pending',?)");$s->execute([$mid,$target,$reason,$details,(int)floor(microtime(true)*1000)]);
+        $json(201,['success'=>true,'id'=>(int)$pdo->lastInsertId()]);return true;
+    }
+    if ($route==='/moderator-requests' && $method==='POST') {
+        $mid=$auth();$body=json_decode(file_get_contents('php://input')?:'{}',true)?:[];$cid=(int)($body['categoryId']??0);$reason=trim((string)($body['reason']??''));
+        if($cid<1||mb_strlen($reason)<3||mb_strlen($reason)>3000){$json(400,['message'=>'Invalid moderation request']);return true;}
+        $s=$pdo->prepare('SELECT 1 FROM community_categories WHERE id=? AND is_active=1');$s->execute([$cid]);if(!$s->fetchColumn()){$json(404,['message'=>'Category not found']);return true;}
+        $s=$pdo->prepare("SELECT 1 FROM community_moderator_requests WHERE member_id=? AND category_id=? AND status='pending'");$s->execute([$mid,$cid]);if($s->fetchColumn()){$json(409,['message'=>'Request already pending']);return true;}
+        $s=$pdo->prepare("INSERT INTO community_moderator_requests (member_id,category_id,reason,status,created_at) VALUES (?,?,?,'pending',?)");$s->execute([$mid,$cid,$reason,(int)floor(microtime(true)*1000)]);$json(201,['success'=>true,'id'=>(int)$pdo->lastInsertId()]);return true;
+    }
     if ($route==='/posts' && $method==='GET') {
         $cid=isset($_GET['categoryId'])?(int)$_GET['categoryId']:0; $sql='SELECT p.*,m.`username`,m.`display_name`,m.`avatar`,m.`role`,c.`name` category_name,c.`slug` category_slug FROM `community_posts` p JOIN `community_members` m ON m.`id`=p.`member_id` LEFT JOIN `community_categories` c ON c.`id`=p.`category_id` WHERE p.`status`="published"'; $args=[];
         if($cid>0){$sql.=' AND p.`category_id`=?';$args[]=$cid;} $sql.=' ORDER BY p.`is_pinned` DESC,p.`created_at` DESC LIMIT 200'; $s=$pdo->prepare($sql);$s->execute($args);$json(200,array_map($camel,$s->fetchAll()));return true;
@@ -67,8 +91,16 @@ try {
     if ($route==='/favorites/ids' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT `job_id` FROM `job_favorites` WHERE `member_id`=? ORDER BY `created_at` DESC');$s->execute([$mid]);$json(200,array_map('intval',$s->fetchAll(PDO::FETCH_COLUMN)));return true; }
     if ($route==='/favorites' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT j.*,f.`created_at` favorite_created_at FROM `job_favorites` f JOIN `jobs` j ON j.`id`=f.`job_id` WHERE f.`member_id`=? ORDER BY f.`created_at` DESC');$s->execute([$mid]);$json(200,array_map($camel,$s->fetchAll()));return true; }
     if (preg_match('#^/favorites/(\d+)$#',$route,$m) && in_array($method,['POST','DELETE'],true)) { $mid=$auth();$jid=(int)$m[1];if($method==='POST'){$s=$pdo->prepare('INSERT IGNORE INTO `job_favorites` (`member_id`,`job_id`,`created_at`) VALUES (?,?,?)');$s->execute([$mid,$jid,(int)floor(microtime(true)*1000)]);}else{$s=$pdo->prepare('DELETE FROM `job_favorites` WHERE `member_id`=? AND `job_id`=?');$s->execute([$mid,$jid]);}$json(200,['success'=>true]);return true; }
+    if ($route==='/follows/organizations' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT * FROM `organization_follows` WHERE `member_id`=? ORDER BY `created_at` DESC');$s->execute([$mid]);$json(200,array_map($camel,$s->fetchAll()));return true; }
+    if (preg_match('#^/follows/organizations/(\d+)$#',$route,$m) && in_array($method,['POST','DELETE'],true)) { $mid=$auth();$oid=(int)$m[1];if($method==='POST'){$s=$pdo->prepare('SELECT 1 FROM `organization_follows` WHERE `member_id`=? AND `organization_id`=? LIMIT 1');$s->execute([$mid,$oid]);if(!$s->fetchColumn()){$pdo->prepare('INSERT INTO `organization_follows` (`member_id`,`organization_id`,`created_at`) VALUES (?,?,?)')->execute([$mid,$oid,(int)floor(microtime(true)*1000)]);}$json(200,['following'=>true]);}else{$pdo->prepare('DELETE FROM `organization_follows` WHERE `member_id`=? AND `organization_id`=?')->execute([$mid,$oid]);$json(200,['following'=>false]);}return true; }
+    if ($route==='/my-posts' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT p.*,c.`name` category_name,c.`slug` category_slug FROM `community_posts` p LEFT JOIN `community_categories` c ON c.`id`=p.`category_id` WHERE p.`member_id`=? ORDER BY p.`created_at` DESC');$s->execute([$mid]);$json(200,array_map($camel,$s->fetchAll()));return true; }
+    if ($route==='/my-comments' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT c.*,p.`title` post_title FROM `community_comments` c LEFT JOIN `community_posts` p ON p.`id`=c.`post_id` WHERE c.`member_id`=? ORDER BY c.`created_at` DESC');$s->execute([$mid]);$json(200,array_map($camel,$s->fetchAll()));return true; }
+    if ($route==='/job-alerts' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT * FROM `community_notifications` WHERE `member_id`=? AND `type`="new_job_alert" ORDER BY `created_at` DESC LIMIT 200');$s->execute([$mid]);$json(200,array_map($camel,$s->fetchAll()));return true; }
+    if ($route==='/job-alert-points' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT `job_alert_points`,`job_alert_paid_points` FROM `community_members` WHERE `id`=? LIMIT 1');$s->execute([$mid]);$row=$s->fetch()?:[];$free=(int)($row['job_alert_points']??0);$paid=(int)($row['job_alert_paid_points']??0);$json(200,['freePoints'=>$free,'paidPoints'=>$paid,'points'=>$free+$paid]);return true; }
     if ($route==='/notifications' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT * FROM `community_notifications` WHERE `member_id`=? ORDER BY `created_at` DESC LIMIT 200');$s->execute([$mid]);$json(200,array_map($camel,$s->fetchAll()));return true; }
     if ($route==='/notifications/unread-count' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT COUNT(*) FROM `community_notifications` WHERE `member_id`=? AND `is_read`=0');$s->execute([$mid]);$json(200,['count'=>(int)$s->fetchColumn()]);return true; }
+    if ($route==='/notifications/announcements/unread-count' && $method==='GET') { $mid=$auth();$s=$pdo->prepare('SELECT COUNT(*) FROM `community_notifications` WHERE `member_id`=? AND `type`="announcement" AND `is_read`=0');$s->execute([$mid]);$json(200,['count'=>(int)$s->fetchColumn()]);return true; }
+    if ($route==='/notifications/announcements/read-all' && $method==='PUT') { $mid=$auth();$s=$pdo->prepare('UPDATE `community_notifications` SET `is_read`=1 WHERE `member_id`=? AND `type`="announcement" AND `is_read`=0');$s->execute([$mid]);$json(200,['success'=>true]);return true; }
     if ($route==='/notifications/read-all' && $method==='PUT') { $mid=$auth();$s=$pdo->prepare('UPDATE `community_notifications` SET `is_read`=1 WHERE `member_id`=?');$s->execute([$mid]);$json(200,['success'=>true]);return true; }
     if (preg_match('#^/notifications/(\d+)/read$#',$route,$m) && $method==='PUT') { $mid=$auth();$s=$pdo->prepare('UPDATE `community_notifications` SET `is_read`=1 WHERE `id`=? AND `member_id`=?');$s->execute([(int)$m[1],$mid]);$json(200,['success'=>true]);return true; }
     if ($route==='/notifications' && $method==='DELETE') { $mid=$auth();$s=$pdo->prepare('DELETE FROM `community_notifications` WHERE `member_id`=?');$s->execute([$mid]);$json(200,['success'=>true]);return true; }

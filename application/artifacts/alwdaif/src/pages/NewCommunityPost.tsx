@@ -97,8 +97,9 @@ function CommunityEditor({ content, onChange }: { content: string; onChange: (v:
   }, []);
 
   const editor = useEditor({
+    immediatelyRender: false,
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] }, strike: {} }),
+      StarterKit.configure({ heading: { levels: [1, 2, 3] }, strike: {}, link: false, underline: false }),
       Underline, TextStyle, Color, FontSize, FontFamily,
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       LinkExtension.configure({ openOnClick: false, HTMLAttributes: { class: 'text-primary underline' } }),
@@ -106,14 +107,14 @@ function CommunityEditor({ content, onChange }: { content: string; onChange: (v:
       Placeholder.configure({ placeholder: 'اكتب محتوى موضوعك هنا... شارك تجربتك أو سؤالك مع المجتمع' }),
     ],
     content,
-    onUpdate: ({ editor }) => onChange(editor.getHTML()),
+    onUpdate: ({ editor }) => { if (!editor.isDestroyed && editor.schema) onChange(editor.getHTML()); },
     editorProps: {
       attributes: { class: 'prose dark:prose-invert max-w-none min-h-[350px] p-5 focus:outline-none text-foreground', dir: 'rtl' },
     },
   });
 
   useEffect(() => {
-    if (editor && content !== editor.getHTML()) editor.commands.setContent(content);
+    if (editor && !editor.isDestroyed && editor.schema && content !== editor.getHTML()) editor.commands.setContent(content, {emitUpdate: false});
   }, [content, editor]);
 
   if (!editor) return null;

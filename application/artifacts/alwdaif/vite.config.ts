@@ -38,7 +38,7 @@ export default defineConfig({
       "@assets": path.resolve(import.meta.dirname, "..", "..", "attached_assets"),
       "@shared/schema": path.resolve(import.meta.dirname, "..", "..", "lib", "db", "src", "schema"),
     },
-    dedupe: ["react", "react-dom"],
+    dedupe: ["react", "react-dom", "@tiptap/core"],
   },
   root: path.resolve(import.meta.dirname),
   build: {
@@ -59,10 +59,10 @@ export default defineConfig({
   server: {
     port,
     strictPort: true,
-    host: "0.0.0.0",
-    allowedHosts: true,
+    host: "127.0.0.1",
+    allowedHosts: ["localhost", "alwdaif.localhost"],
     fs: {
-      strict: false,
+      strict: true,
     },
     ...(apiProxyTarget
       ? {
@@ -75,7 +75,7 @@ export default defineConfig({
   },
   preview: {
     port,
-    host: "0.0.0.0",
-    allowedHosts: true,
+    host: "127.0.0.1",
+    allowedHosts: ["localhost", "alwdaif.localhost"],
   },
 });

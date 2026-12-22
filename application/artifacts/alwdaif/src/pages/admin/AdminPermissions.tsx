@@ -4,10 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { adminFetch } from "@/lib/adminAuth";
+import { adminFetch, isSuperAdminRole, readAdminList } from "@/lib/adminAuth";
 import {
   Shield, ShieldCheck, ShieldX, Save, User,
-  LayoutDashboard, Briefcase, ShoppingCart, MessageSquare,
+  LayoutDashboard, Briefcase, ShoppingCart, MessageSquare, Headphones,
   FileText, Users, Settings, Eye, Plus, Pencil, Trash2,
   SendHorizonal, CheckCheck, X, Zap, Lock, ChevronRight,
   Search, RefreshCw
@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 type ActionKey = "view" | "create" | "edit" | "delete" | "publish";
-type ModuleKey = "dashboard" | "jobs" | "store" | "community" | "blog" | "members" | "staff" | "settings";
+type ModuleKey = "dashboard" | "jobs" | "store" | "community" | "blog" | "members" | "support" | "settings";
 type ModulePerms = Partial<Record<ActionKey, boolean>>;
 type PermissionsMap = Partial<Record<ModuleKey, ModulePerms>>;
 
@@ -37,7 +37,7 @@ const MODULES: {
   { key: "community", label: "المجتمع",    icon: MessageSquare,   actions: ["view","create","edit","delete"],     color: "text-violet-500", bg: "bg-violet-500/10" },
   { key: "blog",      label: "المدونة",    icon: FileText,        actions: ["view","create","edit","delete","publish"], color: "text-pink-500", bg: "bg-pink-500/10" },
   { key: "members",   label: "الأعضاء",    icon: Users,           actions: ["view","edit","delete"],              color: "text-cyan-500",   bg: "bg-cyan-500/10" },
-  { key: "staff",     label: "الموظفين",   icon: Shield,          actions: ["view","create","edit","delete"],     color: "text-orange-500", bg: "bg-orange-500/10" },
+  { key: "support",   label: "الدعم الفني", icon: Headphones,      actions: ["view","edit","delete"],              color: "text-orange-500", bg: "bg-orange-500/10" },
   { key: "settings",  label: "الإعدادات",  icon: Settings,        actions: ["view","edit"],                       color: "text-slate-500",  bg: "bg-slate-500/10" },
 ];
 
@@ -57,7 +57,7 @@ const FULL_PERMISSIONS: PermissionsMap = {
   community: { view: true, create: true, edit: true, delete: true },
   blog:      { view: true, create: true, edit: true, delete: true, publish: true },
   members:   { view: true, edit: true, delete: true },
-  staff:     { view: true, create: true, edit: true, delete: true },
+  support:   { view: true, edit: true, delete: true },
   settings:  { view: true, edit: true },
 };
 
@@ -68,7 +68,7 @@ const EMPTY_PERMISSIONS: PermissionsMap = {
   community: { view: false, create: false, edit: false, delete: false },
   blog:      { view: false, create: false, edit: false, delete: false, publish: false },
   members:   { view: false, edit: false, delete: false },
-  staff:     { view: false, create: false, edit: false, delete: false },
+  support:   { view: false, edit: false, delete: false },
   settings:  { view: false, edit: false },
 };
 
@@ -78,13 +78,13 @@ function parsePermissions(raw: string | null | undefined): PermissionsMap {
 }
 
 function roleLabel(role: string) {
-  if (role === "super") return "مشرف رئيسي";
+  if (isSuperAdminRole(role)) return "مشرف عام";
   if (role === "admin") return "مشرف";
   return "محرر";
 }
 
 function roleBadgeClass(role: string) {
-  if (role === "super") return "bg-amber-500/15 text-amber-600 border-amber-500/30";
+  if (isSuperAdminRole(role)) return "bg-amber-500/15 text-amber-600 border-amber-500/30";
   if (role === "admin") return "bg-indigo-500/15 text-indigo-600 border-indigo-500/30";
   return "bg-slate-500/15 text-slate-600 border-slate-500/30";
 }
@@ -151,7 +151,7 @@ export default function AdminPermissions() {
 
   const { data: admins = [], isLoading } = useQuery<Admin[]>({
     queryKey: ["/api/admin/admins"],
-    queryFn: () => adminFetch("/api/admin/admins").then(r => r.json()),
+    queryFn: () => adminFetch("/api/admin/admins").then(readAdminList<Admin>),
   });
 
   const selectedAdmin = admins.find(a => a.id === selectedAdminId) ?? null;
@@ -239,7 +239,7 @@ export default function AdminPermissions() {
     saveMutation.mutate({ id: selectedAdmin.id, perms: permissions, role });
   };
 
-  const isSuper = selectedAdmin?.role === "super";
+  const isSuper = isSuperAdminRole(selectedAdmin?.role);
 
   const filteredAdmins = admins.filter(a =>
     a.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -248,7 +248,7 @@ export default function AdminPermissions() {
 
   // Count granted modules for badge
   const grantedCount = (admin: Admin) => {
-    if (admin.role === "super") return MODULES.length;
+    if (isSuperAdminRole(admin.role)) return MODULES.length;
     const p = parsePermissions(admin.permissions);
     return MODULES.filter(m => p[m.key]?.view === true).length;
   };
@@ -342,7 +342,7 @@ export default function AdminPermissions() {
                             {roleLabel(admin.role)}
                           </span>
                           <span className="text-xs text-muted-foreground/60">
-                            {admin.role === "super" ? "كل الأقسام" : `${count}/${MODULES.length} أقسام`}
+                            {isSuperAdminRole(admin.role) ? "كل الأقسام" : `${count}/${MODULES.length} أقسام`}
                           </span>
                         </div>
                       </div>
@@ -386,7 +386,7 @@ export default function AdminPermissions() {
                       <span className="text-sm text-muted-foreground">الدور:</span>
                       <div className="flex rounded-xl border border-border bg-muted/50 p-1 gap-1">
                         {[
-                          { value: "super", label: "رئيسي", icon: ShieldCheck },
+                          { value: "super_admin", label: "مشرف عام", icon: ShieldCheck },
                           { value: "admin", label: "مشرف", icon: Shield },
                           { value: "editor", label: "محرر", icon: User },
                         ].map(({ value, label, icon: Icon }) => (
@@ -397,7 +397,7 @@ export default function AdminPermissions() {
                             onClick={() => handleRoleChange(value)}
                             className={cn(
                               "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all",
-                              selectedAdmin.role === value
+                              (isSuperAdminRole(selectedAdmin.role) ? "super_admin" : selectedAdmin.role) === value
                                 ? "bg-card shadow-sm text-foreground border border-border"
                                 : "text-muted-foreground hover:text-foreground"
                             )}

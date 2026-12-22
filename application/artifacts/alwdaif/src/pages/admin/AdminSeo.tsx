@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
+import { readAdminList } from "@/lib/adminAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -90,7 +91,7 @@ export default function AdminSeo() {
 
   const { data: seoSettingsData, isLoading } = useQuery<SeoSetting[]>({
     queryKey: ["/api/admin/seo"],
-    queryFn: () => fetch("/api/admin/seo", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/seo", { credentials: "include" }).then(readAdminList<SeoSetting>),
   });
   const seoSettings = seoSettingsData ?? EMPTY_SEO_LIST;
 

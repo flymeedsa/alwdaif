@@ -1,4 +1,6 @@
-import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryFunction } from "@tanstack/react-query";
+import { toast } from "@/hooks/use-toast";
+import { AdminListError } from "@/lib/adminAuth";
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
@@ -55,6 +57,11 @@ export const getQueryFn: <T>(options: {
   };
 
 export const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    onError: (error) => {
+      if (error instanceof AdminListError) toast({ title: "تعذّر عرض القائمة", description: error.message, variant: "destructive" });
+    },
+  }),
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),

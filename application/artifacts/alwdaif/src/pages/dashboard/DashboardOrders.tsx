@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ReceiptAttachment from "@/components/ReceiptAttachment";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import DashboardLayout from "./DashboardLayout";
@@ -606,12 +607,7 @@ export default function DashboardOrders() {
                           التفاصيل
                         </Button>
                         {order.receiptUrl && (
-                          <a href={order.receiptUrl} target="_blank" rel="noopener noreferrer">
-                            <Button size="sm" variant="ghost" className="gap-1.5 text-xs w-full border border-border">
-                              <FileText className="h-3.5 w-3.5" />
-                              الإيصال
-                            </Button>
-                          </a>
+                          <ReceiptAttachment url={order.receiptUrl} />
                         )}
                       </div>
                     </div>
@@ -745,13 +741,7 @@ export default function DashboardOrders() {
               {selectedOrder.receiptUrl && (
                 <div className="space-y-2">
                   <p className="text-foreground font-bold text-sm border-b border-border pb-2">إيصال التحويل</p>
-                  <a href={selectedOrder.receiptUrl} target="_blank" rel="noopener noreferrer">
-                    <img
-                      src={selectedOrder.receiptUrl}
-                      alt="إيصال التحويل"
-                      className="w-full max-h-48 object-contain rounded-xl border border-border bg-muted/20"
-                    />
-                  </a>
+                  <ReceiptAttachment url={selectedOrder.receiptUrl} previewClassName="w-full max-h-48 object-contain rounded-xl border border-border bg-muted/20" />
                 </div>
               )}
 

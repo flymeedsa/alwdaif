@@ -1,3 +1,4 @@
+import { sanitizeHtml } from "@/lib/sanitize";
 import { useEffect } from "react";
 import { useParams } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -41,7 +42,7 @@ export default function DashboardAnnouncementView() {
   const { data: item, isLoading } = useQuery<Announcement>({
     queryKey: ["/api/announcements", id],
     queryFn: async () => {
-      const res = await fetch(`/api/announcements/${id}`, { credentials: "include" });
+      const res = await apiRequest("GET", `/api/announcements/${id}`);
       if (!res.ok) throw new Error("Not found");
       return res.json();
     },
@@ -137,7 +138,7 @@ export default function DashboardAnnouncementView() {
                     prose-img:rounded-xl prose-img:shadow-sm
                   "
                   style={{ direction: "rtl", textAlign: "right" }}
-                  dangerouslySetInnerHTML={{ __html: item.body }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.body) }}
                 />
 
                 {/* CTA */}

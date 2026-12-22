@@ -6,7 +6,7 @@ import Layout from "@/components/layout/Layout";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { toDisplayUrl } from "@/lib/mediaUrl";
+import OrganizationLogo from "@/components/OrganizationLogo";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Building2, Search, Briefcase, Bell, CheckCircle, Loader2, Users, ArrowUpDown, ChevronDown, Landmark } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -225,13 +225,7 @@ export default function Organizations() {
                       data-testid={`card-org-${org.id}`}
                     >
                       {/* Logo */}
-                      <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center overflow-hidden shrink-0 border border-border">
-                        {org.logo ? (
-                          <img src={toDisplayUrl(org.logo) ?? ""} alt={org.name} className="w-full h-full object-contain p-1" />
-                        ) : (
-                          <Building2 className="h-8 w-8 text-muted-foreground" />
-                        )}
-                      </div>
+                      <OrganizationLogo logo={org.logo} name={org.name} />
 
                       {/* Name */}
                       <p className="text-sm font-bold text-center leading-tight line-clamp-2">{org.name}</p>

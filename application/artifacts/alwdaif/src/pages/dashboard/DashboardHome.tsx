@@ -155,7 +155,7 @@ export default function DashboardHome() {
           <p className="text-xs font-black text-muted-foreground mb-3 px-0.5">أرصدتي</p>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {/* Job Credits */}
-            <Link href="/dashboard/orders">
+            {FEATURE_FLAGS.services && <Link href="/dashboard/orders">
               <div className="rounded-2xl border border-emerald-500/25 bg-card hover:bg-emerald-500/5 transition-colors p-4 cursor-pointer group h-full" data-testid="card-job-credits">
                 <div className="flex items-start justify-between mb-3">
                   <div className="w-10 h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center">
@@ -169,10 +169,10 @@ export default function DashboardHome() {
                 <p className="text-xs text-muted-foreground mt-1.5">رصيد التقديم</p>
                 {jobCredits?.expiresAt && <ExpiryBadge expiresAt={jobCredits.expiresAt} />}
               </div>
-            </Link>
+            </Link>}
 
             {/* Job Alert Points */}
-            <Link href="/dashboard/orders">
+            <Link href="/dashboard/job-alerts">
               <div className="rounded-2xl border border-amber-500/25 bg-card hover:bg-amber-500/5 transition-colors p-4 cursor-pointer group h-full" data-testid="card-job-alert-points">
                 <div className="flex items-start justify-between mb-3">
                   <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
@@ -189,7 +189,7 @@ export default function DashboardHome() {
             </Link>
 
             {/* CV Credits */}
-            <Link href="/dashboard/orders" className="col-span-2 sm:col-span-1">
+            {FEATURE_FLAGS.services && <Link href="/dashboard/orders" className="col-span-2 sm:col-span-1">
               <div className="rounded-2xl border border-violet-500/25 bg-card hover:bg-violet-500/5 transition-colors p-4 cursor-pointer group h-full" data-testid="card-cv-credits">
                 <div className="flex items-start justify-between mb-3">
                   <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center">
@@ -203,7 +203,7 @@ export default function DashboardHome() {
                 <p className="text-xs text-muted-foreground mt-1.5">رصيد تحليل السيرة الذاتية</p>
                 {aiCredits?.expiresAt && <ExpiryBadge expiresAt={aiCredits.expiresAt} />}
               </div>
-            </Link>
+            </Link>}
           </div>
         </div>
 
@@ -246,10 +246,10 @@ export default function DashboardHome() {
         </div>
 
         {/* ── Recent Activity ── */}
-        <div className="grid md:grid-cols-2 gap-4">
+        <div className={FEATURE_FLAGS.services ? "grid md:grid-cols-2 gap-4" : "grid gap-4"}>
 
           {/* Recent Orders */}
-          <div className="rounded-2xl border border-border bg-card overflow-hidden">
+          {FEATURE_FLAGS.services && <div className="rounded-2xl border border-border bg-card overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-border">
               <div className="flex items-center gap-2">
                 <ShoppingBag className="h-4 w-4 text-blue-400" />
@@ -286,7 +286,7 @@ export default function DashboardHome() {
                 })
               )}
             </div>
-          </div>
+          </div>}
 
           {/* Recent Notifications */}
           <div className="rounded-2xl border border-border bg-card overflow-hidden">

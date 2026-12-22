@@ -13,6 +13,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { FEATURE_FLAGS } from "@/config/featureFlags";
 import type { Organization } from "@shared/schema";
 
 const PAGE_SIZE = 12;
@@ -157,7 +158,7 @@ export default function DashboardJobAlerts() {
               )}
             </div>
           </div>
-          <Link href="/store/services/job-alert-points">
+          {FEATURE_FLAGS.services && <Link href="/store/services/job-alert-points">
             <Button
               className={cn(
                 "gap-2 shrink-0",
@@ -170,7 +171,7 @@ export default function DashboardJobAlerts() {
               <ShoppingCart className="h-4 w-4" />
               {isOutOfPoints ? "اشحن الآن" : "شحن نقاط"}
             </Button>
-          </Link>
+          </Link>}
         </div>
 
         {/* Followed orgs summary */}

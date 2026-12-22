@@ -159,6 +159,7 @@ export default function RichTextEditor({ content, onChange, placeholder }: RichT
   }, []);
   
   const editor = useEditor({
+    immediatelyRender: false,
     extensions: [
       StarterKit.configure({
         heading: {
@@ -194,7 +195,7 @@ export default function RichTextEditor({ content, onChange, placeholder }: RichT
     ],
     content,
     onUpdate: ({ editor }) => {
-      onChange(editor.getHTML());
+      if (!editor.isDestroyed && editor.schema) onChange(editor.getHTML());
     },
     editorProps: {
       attributes: {
@@ -205,8 +206,8 @@ export default function RichTextEditor({ content, onChange, placeholder }: RichT
   });
 
   useEffect(() => {
-    if (editor && content !== editor.getHTML()) {
-      editor.commands.setContent(content);
+    if (editor && !editor.isDestroyed && editor.schema && content !== editor.getHTML()) {
+      editor.commands.setContent(content, {emitUpdate: false});
     }
   }, [content, editor]);
 

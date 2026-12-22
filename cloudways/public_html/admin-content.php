@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/input-validation.php';
 
 /** Authenticated CRUD QA layer for core Cloudways/MariaDB content. */
 
@@ -44,8 +45,6 @@ $resourceMap = [
     'member-credits' => 'job_application_credits',
     'job-credits' => 'job_application_credits',
     'credit-adjustments' => 'credit_adjustments',
-    'site-settings' => 'site_settings',
-    'settings' => 'site_settings',
     'weekly-summary/subscribers' => 'weekly_subscriptions',
 ];
 $relative = substr($contentPath, strlen($contentPrefix));
@@ -57,6 +56,7 @@ if (isset($parts[1]) && isset($resourceMap[$resource . '/' . $parts[1]])) {
     $idPartIndex = 2;
 }
 if (!isset($resourceMap[$resource])) return false;
+if ($resource === 'announcements' && ($parts[1] ?? '') === 'read-stats') return false;
 $statusAction = $resource === 'employer-jobs'
     && isset($parts[1], $parts[2])
     && ctype_digit($parts[1])
@@ -65,7 +65,12 @@ $supportAction = $resource === 'support/tickets'
     && isset($parts[2], $parts[3])
     && ctype_digit($parts[2])
     && in_array($parts[3], ['reply', 'status'], true);
-if (count($parts) > $idPartIndex + 1 && !$statusAction && !$supportAction) return false;
+$staffPermissionsAction = $resource === 'admins'
+    && count($parts) === 3 && ctype_digit($parts[1]) && $parts[2] === 'permissions';
+$mediaTrash = $resource === 'media' && count($parts) === 2 && $parts[1] === 'trash';
+$mediaAction = $resource === 'media' && count($parts) === 3 && ctype_digit($parts[1]) && in_array($parts[2], ['restore','permanent'], true);
+if (count($parts) > $idPartIndex + 1 && !$statusAction && !$supportAction && !$staffPermissionsAction && !$mediaAction) return false;
+if (isset($parts[$idPartIndex]) && !ctype_digit($parts[$idPartIndex]) && !$mediaTrash) return false;
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -82,34 +87,17 @@ $snake = static function (string $value): string {
 $camel = static function (string $value): string {
     return preg_replace_callback('/_([a-z])/', static fn(array $match): string => strtoupper($match[1]), $value) ?? $value;
 };
-$normalizeContentRow = static function (array $row) use ($camel): array {
+$normalizeContentRow = static function (array $row) use ($camel, $resource): array {
+    if ($resource === 'employer-jobs' && ($row['status'] ?? '') === 'trash') $row['status'] = 'trashed';
+    if ($resource === 'admins') {
+        $row['has_password'] = password_get_info((string) ($row['password'] ?? ''))['algo'] !== null;
+    }
     unset($row['password'], $row['reset_token'], $row['reset_token_expires']);
     $result = [];
     foreach ($row as $key => $value) {
-        if (is_string($value) && preg_match('/^-?[0-9]+$/', $value) === 1) $value = (int) $value;
         $result[$camel((string) $key)] = $value;
     }
     return $result;
-};
-$normalizeDeadlineMillis = static function ($value) {
-    if ($value === null || $value === '') return null;
-    if (is_int($value) || is_float($value) || (is_string($value) && ctype_digit(trim($value)))) {
-        return (int) $value;
-    }
-    $raw = trim((string) $value);
-    if ($raw === '') return null;
-    try {
-        $timezone = new DateTimeZone('Asia/Riyadh');
-        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) === 1
-            ? DateTimeImmutable::createFromFormat('!Y-m-d', $raw, $timezone)
-            : new DateTimeImmutable($raw, $timezone);
-        if (!$date) return null;
-        // An expiry date remains valid through the selected calendar day.
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) === 1) $date = $date->setTime(23, 59, 59);
-        return $date->getTimestamp() * 1000;
-    } catch (Throwable $ignored) {
-        return null;
-    }
 };
 
 try {
@@ -137,6 +125,22 @@ try {
     foreach ($pdo->query('SHOW COLUMNS FROM `' . $table . '`')->fetchAll() as $column) $columns[(string) $column['Field']] = true;
     $id = isset($parts[$idPartIndex]) && ctype_digit($parts[$idPartIndex]) ? (int) $parts[$idPartIndex] : null;
     $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    if ($mediaAction) {
+        if ($parts[2] === 'restore' && $method === 'POST') {
+            $statement = $pdo->prepare('UPDATE `media` SET `deleted_at`=NULL WHERE `id`=? AND `deleted_at` IS NOT NULL');
+        } elseif ($parts[2] === 'permanent' && $method === 'DELETE') {
+            // Remove the library record only, preserving shared file references.
+            $statement = $pdo->prepare('DELETE FROM `media` WHERE `id`=? AND `deleted_at` IS NOT NULL');
+        } else { $sendContentJson(405, ['message'=>'Method not allowed']); return true; }
+        $statement->execute([$id]);
+        $sendContentJson($statement->rowCount() ? 200 : 404, ['success'=>$statement->rowCount()>0]); return true;
+    }
+    if ($mediaTrash && $method !== 'GET') { $sendContentJson(405, ['message'=>'Method not allowed']); return true; }
+
+    if ($staffPermissionsAction && $method !== 'PATCH') {
+        $sendContentJson(405, ['message' => 'Method not allowed']);
+        return true;
+    }
 
     // Support tickets have a nested conversation API rather than the simple
     // single-row CRUD shape used by other admin resources.
@@ -158,14 +162,20 @@ try {
             $body = json_decode(file_get_contents('php://input') ?: '{}', true);
             $message = is_array($body) ? trim((string) ($body['message'] ?? '')) : '';
             if ($message === '') { $sendContentJson(400, ['message' => 'الرسالة مطلوبة']); return true; }
+            $pdo->beginTransaction();
+            $ticketCheck = $pdo->prepare('SELECT `id` FROM `support_tickets` WHERE `id` = ? FOR UPDATE');
+            $ticketCheck->execute([$id]);
+            if (!$ticketCheck->fetchColumn()) { $pdo->rollBack(); $sendContentJson(404, ['message' => 'التذكرة غير موجودة']); return true; }
             $now = (int) floor(microtime(true) * 1000);
             $replyStatement = $pdo->prepare('INSERT INTO `support_ticket_replies` (`ticket_id`, `sender_id`, `sender_type`, `message`, `created_at`) VALUES (?, ?, "admin", ?, ?)');
             $replyStatement->execute([$id, (int) ($payload['adminId'] ?? 0), $message, $now]);
             $replyId = (int) $pdo->lastInsertId();
-            $pdo->prepare('UPDATE `support_tickets` SET `status` = "in_progress", `last_admin_reply_at` = ?, `updated_at` = ? WHERE `id` = ?')->execute([$now, $now, $id]);
+            $pdo->prepare('UPDATE `support_tickets` SET `status` = "in_progress", `closed_at` = NULL, `last_admin_reply_at` = ?, `updated_at` = ? WHERE `id` = ?')->execute([$now, $now, $id]);
             $replyStatement = $pdo->prepare('SELECT * FROM `support_ticket_replies` WHERE `id` = ? LIMIT 1');
             $replyStatement->execute([$replyId]);
-            $sendContentJson(201, $normalizeContentRow($replyStatement->fetch()));
+            $reply = $replyStatement->fetch();
+            $pdo->commit();
+            $sendContentJson(201, $normalizeContentRow($reply));
             return true;
         }
         if ($method === 'PUT' && isset($parts[3]) && $parts[3] === 'status') {
@@ -212,7 +222,25 @@ try {
             $statement->execute([$id]); $row = $statement->fetch();
             $sendContentJson($row ? 200 : 404, $row ? $normalizeContentRow($row) : ['message' => 'Not found']);
         } else {
-            $rows = $pdo->query('SELECT * FROM `' . $table . '` ORDER BY `id` DESC')->fetchAll();
+            $where = ''; $parameters = [];
+            if (isset($columns['status'], $_GET['status']) && $_GET['status'] !== '' && $_GET['status'] !== 'all') {
+                if (!is_string($_GET['status'])) { $sendContentJson(400, ['message'=>'Invalid status']); return true; }
+                $statusFilter = $resource === 'employer-jobs' && $_GET['status'] === 'trashed' ? 'trash' : $_GET['status'];
+                $where = ' WHERE `status` = ?'; $parameters[] = $statusFilter;
+            }
+            if ($resource === 'ads') {
+                $where .= ($where === '' ? ' WHERE ' : ' AND ') . '`deleted_at` IS NULL';
+            }
+            if ($resource === 'media') {
+                $where = ' WHERE `deleted_at` IS ' . ($mediaTrash ? 'NOT NULL' : 'NULL');
+                if (!$mediaTrash && isset($_GET['category'])) {
+                    if (!is_string($_GET['category']) || !in_array($_GET['category'], ['organizations','blog','general'], true)) { $sendContentJson(400, ['message'=>'Invalid media category']); return true; }
+                    $where .= ' AND `category`=?'; $parameters[] = $_GET['category'];
+                }
+            }
+            $statement = $pdo->prepare('SELECT * FROM `' . $table . '`' . $where . ' ORDER BY `id` DESC');
+            $statement->execute($parameters);
+            $rows = $statement->fetchAll();
             $sendContentJson(200, array_map($normalizeContentRow, $rows));
         }
         return true;
@@ -221,19 +249,45 @@ try {
     if (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
         $body = json_decode(file_get_contents('php://input') ?: '{}', true);
         if (!is_array($body)) { $sendContentJson(400, ['message' => 'Invalid JSON']); return true; }
+        if ($staffPermissionsAction) $body = array_intersect_key($body, ['role' => true, 'permissions' => true]);
+        if ($resource === 'admins') {
+            $password = $body['password'] ?? '';
+            if (!is_string($password)) throw new InvalidArgumentException('كلمة المرور غير صالحة');
+            if ($password !== '' || $method === 'POST') {
+                if (preg_match('/^.{6,}$/us', $password) !== 1 || strlen($password) > 72 || str_contains($password, "\0")) {
+                    throw new InvalidArgumentException('أدخل كلمة مرور من 6 أحرف على الأقل وبحد أقصى 72 بايت');
+                }
+                $body['password'] = password_hash($password, PASSWORD_BCRYPT);
+            } else {
+                unset($body['password']);
+            }
+        }
         $values = [];
         foreach ($body as $key => $value) {
             $column = $snake((string) $key);
+            if ($key !== $column && $key !== $camel($column)) { $sendContentJson(400, ['message'=>'Invalid field name']); return true; }
             if ($column === 'id' || !isset($columns[$column])) continue;
-            if ($column === 'deadline_date') $value = $normalizeDeadlineMillis($value);
+            if ($column === 'deadline_date' || ($resource === 'announcements' && in_array($column, ['start_date', 'end_date'], true))) {
+                $value = alwdaifDeadlineMillis($value);
+            }
             if (is_bool($value)) $value = $value ? 1 : 0;
             if (is_array($value) || is_object($value)) $value = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $values[$column] = $value;
         }
         $now = (int) floor(microtime(true) * 1000);
+        if (isset($columns['trashed_at'], $values['status']) && in_array($resource, ['jobs', 'blog', 'results', 'pages'], true)) {
+            if ($values['status'] === 'trash') $values['trashed_at'] = $now;
+            if (in_array($values['status'], ['draft', 'published'], true)) $values['trashed_at'] = null;
+        }
+        if ($resource === 'admins' && ($values['user_id'] ?? '') === '') {
+            unset($values['user_id']);
+            if ($method === 'POST') $values['user_id'] = 'admin_' . bin2hex(random_bytes(16));
+        }
         if (isset($columns['updated_at'])) $values['updated_at'] = $now;
         if ($method === 'POST' && isset($columns['created_at']) && !isset($values['created_at'])) $values['created_at'] = $now;
         if (!$values) { $sendContentJson(400, ['message' => 'No valid fields']); return true; }
+
+        if ($resource === 'announcements' && ($method === 'POST' || $id !== null)) $pdo->beginTransaction();
 
         if ($method === 'POST') {
             $names = array_keys($values);
@@ -248,13 +302,29 @@ try {
         }
         $statement = $pdo->prepare('SELECT * FROM `' . $table . '` WHERE `id` = ? LIMIT 1');
         $statement->execute([$id]); $row = $statement->fetch();
+        if (!$row) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            $sendContentJson(404, ['message' => 'Not found']);
+            return true;
+        }
+        if ($resource === 'announcements') {
+            if (in_array($row['status'], ['active', 'published'], true)
+                && ($row['start_date'] === null || $row['start_date'] <= $now)
+                && ($row['end_date'] === null || $row['end_date'] >= $now)) {
+                $notify = $pdo->prepare("INSERT INTO `community_notifications` (`member_id`, `actor_id`, `type`, `post_id`, `message`, `link`, `is_read`, `created_at`)
+                    SELECT m.`id`, 0, 'announcement', ?, ?, ?, 0, ? FROM `community_members` m WHERE m.`is_banned` = 0
+                    AND NOT EXISTS (SELECT 1 FROM `community_notifications` n WHERE n.`member_id` = m.`id` AND n.`post_id` = ? AND n.`type` = 'announcement')");
+                $notify->execute([$id, $row['title'], '/dashboard/announcements/' . $id, $now, $id]);
+            }
+            $pdo->commit();
+        }
         $sendContentJson($method === 'POST' ? 201 : 200, $normalizeContentRow($row));
         return true;
     }
 
     if ($method === 'DELETE') {
         if ($id === null) { $sendContentJson(400, ['message' => 'Missing id']); return true; }
-        if (!$isQaContent && (isset($columns['trashed_at']) || isset($columns['deleted_at']))) {
+        if (isset($columns['trashed_at']) || isset($columns['deleted_at'])) {
             $softDeleteColumn = isset($columns['trashed_at']) ? 'trashed_at' : 'deleted_at';
             $assignments = ['`' . $softDeleteColumn . '` = ?'];
             $parameters = [(int) floor(microtime(true) * 1000)];
@@ -273,7 +343,12 @@ try {
 
     $sendContentJson(405, ['message' => 'Method not allowed']);
     return true;
+} catch (InvalidArgumentException $error) {
+    if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
+    $sendContentJson(400, ['message' => $error->getMessage()]);
+    return true;
 } catch (Throwable $error) {
+    if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
     error_log('Cloudways admin content error: ' . $error->getMessage());
     $sendContentJson(500, ['message' => 'تعذر إكمال العملية']);
     return true;

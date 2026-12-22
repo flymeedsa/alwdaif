@@ -1,5 +1,7 @@
 import { useState } from "react";
 import AdminLayout from "@/components/admin/AdminLayout";
+import { toDisplayUrl } from "@/lib/mediaUrl";
+import { readAdminList } from "@/lib/adminAuth";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,17 +49,17 @@ export default function AdminOrganizations() {
   // ─── Queries ───────────────────────────────────────────────────
   const { data: organizations = [], isLoading } = useQuery<Organization[]>({
     queryKey: ["/api/admin/organizations"],
-    queryFn: () => fetch("/api/admin/organizations", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/organizations", { credentials: "include" }).then(readAdminList<Organization>),
   });
 
   const { data: orgTypes = [] } = useQuery<OrganizationType[]>({
     queryKey: ["/api/admin/organization-types"],
-    queryFn: () => fetch("/api/admin/organization-types", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/organization-types", { credentials: "include" }).then(readAdminList<OrganizationType>),
   });
 
   const { data: jobs = [] } = useQuery<any[]>({
     queryKey: ["/api/admin/jobs"],
-    queryFn: () => fetch("/api/admin/jobs", { credentials: "include" }).then(r => r.json()),
+    queryFn: () => fetch("/api/admin/jobs", { credentials: "include" }).then(readAdminList<{ organizationId?: number | null }>),
   });
 
   // ─── Helpers ───────────────────────────────────────────────────
@@ -332,7 +334,7 @@ export default function AdminOrganizations() {
                           <div className="flex items-center gap-3">
                             <div className="w-14 h-14 rounded-xl bg-muted/50 border border-border flex items-center justify-center overflow-hidden">
                               {org.logo ? (
-                                <img src={org.logo} alt="" className="w-full h-full object-contain p-2" />
+                                <img src={toDisplayUrl(org.logo) ?? undefined} alt="" className="w-full h-full object-contain p-2" />
                               ) : (
                                 <Building2 className="h-7 w-7 text-primary" />
                               )}

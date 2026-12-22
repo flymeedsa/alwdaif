@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { completeUpload } from "@/lib/upload";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -7,12 +8,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Image, Upload, Search, Check, X } from "lucide-react";
 import type { Media } from "@shared/schema";
 import { cn } from "@/lib/utils";
-
-function toDisplayUrl(url: string | null | undefined): string {
-  if (!url) return "";
-  if (url.startsWith("http")) return url;
-  return `/api/objects${url.replace(/^\/objects/, "")}`;
-}
+import { toDisplayUrl } from "@/lib/mediaUrl";
 
 interface MediaPickerProps {
   value?: string;
@@ -74,17 +70,13 @@ export default function MediaPicker({ value, onChange, placeholder = "اختر �
       if (!urlResponse.ok) throw new Error("Failed to get upload URL");
       const { uploadURL, objectPath } = await urlResponse.json();
 
-      await fetch(uploadURL, {
-        method: "PUT",
-        body: file,
-        headers: { "Content-Type": file.type },
-      });
+      const storedPath = await completeUpload(uploadURL, file, objectPath);
 
       const created = await createMutation.mutateAsync({
         name: file.name.replace(/\.[^/.]+$/, ""),
         filename: file.name,
-        objectPath: objectPath,
-        url: objectPath,
+        objectPath: storedPath,
+        url: storedPath,
         mimeType: file.type,
         size: file.size,
       });
@@ -116,7 +108,7 @@ export default function MediaPicker({ value, onChange, placeholder = "اختر �
       <div className="flex gap-2">
         {value ? (
           <div className="relative w-24 h-24 rounded-xl overflow-hidden border-2 border-border bg-muted flex-shrink-0 shadow-sm">
-            <img src={toDisplayUrl(value)} alt="" className="w-full h-full object-cover" />
+            <img src={toDisplayUrl(value) ?? undefined} alt="" className="w-full h-full object-contain p-2" />
             <Button
               type="button"
               size="icon"
@@ -195,9 +187,9 @@ export default function MediaPicker({ value, onChange, placeholder = "اختر �
                     )}
                   >
                     <img
-                      src={toDisplayUrl(item.url)}
+                      src={toDisplayUrl(item.url) ?? undefined}
                       alt={item.name}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain p-2"
                     />
                     {value === item.url && (
                       <div className="absolute inset-0 bg-primary/20 flex items-center justify-center">

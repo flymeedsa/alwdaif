@@ -1,9 +1,11 @@
+import { sanitizeHtml } from "@/lib/sanitize";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRoute, Link } from "wouter";
+import { useRoute, Link, useSearch } from "wouter";
 import { Helmet } from "react-helmet";
 import { buildJobPostingJsonLd } from "@/lib/structuredData";
 import { toDisplayUrl } from "@/lib/mediaUrl";
+import OrganizationLogo from "@/components/OrganizationLogo";
 import Layout from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -77,7 +79,8 @@ export default function JobDetails() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const urlParams = new URLSearchParams(window.location.search);
+  const searchString = useSearch();
+  const urlParams = new URLSearchParams(searchString);
   const isResult = urlParams.get("isResult") === "true";
 
   const { data: job, isLoading, error } = useQuery<JobWithOrg>({
@@ -262,7 +265,6 @@ export default function JobDetails() {
     );
   }
 
-  const orgLogo = toDisplayUrl(job.organization?.logo || job.logo);
   const categoryLabel = job.category === "civil" ? "حكومي" : job.category === "military" ? "عسكري" : "شركات";
   const formattedDate = formatRelativeDate(job.date, job.createdAt);
   const closed = isJobClosed(job);
@@ -367,13 +369,7 @@ export default function JobDetails() {
                       {/* Logo */}
                       <div className="relative shrink-0">
                         <div className="absolute inset-0 bg-primary blur-xl opacity-10 group-hover:opacity-20 transition-opacity duration-500" />
-                        <div className="w-14 h-14 md:w-24 md:h-24 rounded-[1rem] md:rounded-[2rem] bg-background border-2 border-primary/25 flex items-center justify-center p-2 md:p-4 overflow-hidden shadow-lg relative z-10 transform group-hover:-rotate-3 transition-transform duration-500">
-                          {orgLogo ? (
-                            <img src={orgLogo} alt={job.company} className="w-full h-full object-contain" />
-                          ) : (
-                            <Building2 className="w-full h-full text-primary" />
-                          )}
-                        </div>
+                        <OrganizationLogo logo={job.organization?.logo || job.logo} name={job.company} className="relative z-10 md:size-20 shadow-sm" />
                       </div>
                       <h1 className="text-[14px] md:text-[24px] font-bold font-heading text-foreground leading-tight group-hover:text-primary transition-colors duration-300 md:hidden flex-1">
                         {job.title}
@@ -491,7 +487,7 @@ export default function JobDetails() {
                   <h2 className="text-lg md:text-2xl font-bold font-heading text-foreground border-r-4 border-primary pr-4">الوصف الوظيفي</h2>
                   <div
                     className="text-foreground/80 leading-relaxed text-lg space-y-4 pr-1 prose dark:prose-invert max-w-none"
-                    dangerouslySetInnerHTML={{ __html: job.description }}
+                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(job.description) }}
                   />
                 </section>
               )}

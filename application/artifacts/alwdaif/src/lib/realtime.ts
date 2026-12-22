@@ -7,13 +7,18 @@ const WS_URL =
 
 let ws: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+export function supportsRealtimeSocket(): boolean {
+  return document.querySelector('meta[name="alwdaif-realtime"]')?.getAttribute('content') !== 'poll';
+}
 
 const eventToQueryKeys: Record<string, string[]> = {
   jobs_changed: ["/api/jobs", "/api/admin/jobs", "/api/jobs/featured"],
   results_changed: ["/api/results", "/api/admin/results"],
   blog_changed: ["/api/blog", "/api/admin/blog"],
   pages_changed: ["/api/pages", "/api/admin/pages"],
-  organizations_changed: ["/api/admin/organizations"],
+  organizations_changed: ["/api/organizations", "/api/admin/organizations"],
   categories_changed: ["/api/categories", "/api/admin/categories"],
   services_changed: ["/api/services", "/api/admin/services"],
   ads_changed: ["/api/admin/ads"],
@@ -30,11 +35,20 @@ const eventToQueryKeys: Record<string, string[]> = {
     "/api/admin/community/members",
     "/api/admin/community/moderators",
   ],
-  notifications_changed: ["/api/community/notifications", "/api/community/notifications/unread-count"],
+  notifications_changed: ["/api/community/notifications", "/api/community/notifications/unread-count", "/api/community/notifications/announcements/unread-count", "/api/announcements"],
   favorites_changed: ["/api/community/favorites"],
 };
 
 export function connectRealtime() {
+  if (!supportsRealtimeSocket()) {
+    if (!pollTimer) pollTimer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      for (const key of new Set(Object.values(eventToQueryKeys).flat())) {
+        void queryClient.invalidateQueries({ queryKey: [key], type: 'active' });
+      }
+    }, 60_000);
+    return;
+  }
   if (ws?.readyState === WebSocket.OPEN) return;
 
   ws = new WebSocket(WS_URL);

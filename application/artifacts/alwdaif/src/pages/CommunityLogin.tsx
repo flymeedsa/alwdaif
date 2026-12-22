@@ -13,6 +13,7 @@ import {
   Building2, Sparkles, Users, TrendingUp, Bookmark, Zap,
 } from "lucide-react";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { FEATURE_FLAGS } from "@/config/featureFlags";
 
 type Tab = "login" | "register" | "forgot";
 
@@ -138,9 +139,13 @@ export default function CommunityLogin() {
     if (!forgotEmail.trim() || !EMAIL_REGEX.test(forgotEmail)) { setError("يرجى إدخال بريد إلكتروني صحيح"); return; }
     setForgotLoading(true);
     try {
-      await fetch("/api/community/forgot-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: forgotEmail.trim().toLowerCase() }) });
+      const response = await fetch("/api/community/forgot-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: forgotEmail.trim().toLowerCase() }) });
+      if (!response.ok) {
+        setError("تعذر إرسال رابط استعادة كلمة المرور. يرجى المحاولة لاحقًا أو التواصل مع الدعم.");
+        return;
+      }
       setForgotSuccess(true);
-    } catch { setForgotSuccess(true); }
+    } catch { setError("تعذر الاتصال بالخادم. يرجى المحاولة لاحقًا."); }
     finally { setForgotLoading(false); }
   };
 
@@ -402,8 +407,8 @@ export default function CommunityLogin() {
 
             {/* Back link */}
             <div className="mt-6 text-center border-t border-border pt-5">
-              <button onClick={() => setLocation("/community")} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors" data-testid="button-back-community">
-                <ChevronLeft className="h-4 w-4" />تصفح المجتمع بدون تسجيل دخول
+              <button onClick={() => setLocation(FEATURE_FLAGS.community ? "/community" : "/")} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors" data-testid="button-back-community">
+                <ChevronLeft className="h-4 w-4" />{FEATURE_FLAGS.community ? "تصفح المجتمع بدون تسجيل دخول" : "العودة إلى الصفحة الرئيسية"}
               </button>
             </div>
           </div>
