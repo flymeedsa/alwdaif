@@ -1,6 +1,8 @@
 import AdminLayout from "@/components/admin/AdminLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { adminFetch } from "@/lib/adminAuth";
 import {
   BarChart3,
   File,
@@ -116,9 +118,24 @@ const cards = [
 ];
 
 export default function AdminSettingsHub() {
+  const { data: integrations } = useQuery<{cvAnalysis:boolean;cvKeyConfigured:boolean;emailConfigured:boolean;twitterConfigured:boolean}|null>({
+    queryKey:["/api/admin/settings/integrations"],
+    queryFn:async()=>{const res=await adminFetch("/api/admin/settings/integrations");return res.ok?res.json():null;},
+    retry:false,
+  });
   return (
     <AdminLayout title="الإعدادات">
       <div className="space-y-6">
+        {integrations && <Card dir="rtl">
+          <CardHeader><CardTitle className="text-base">حالة إعدادات التكاملات الخارجية</CardTitle></CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-3">
+            {[
+              ["تحليل السيرة الذاتية", integrations.cvAnalysis ? "مفعّل بالإعدادات" : integrations.cvKeyConfigured ? "بانتظار اعتماد التشغيل" : "يحتاج إعداد المفتاح"],
+              ["البريد واستعادة كلمة المرور", integrations.emailConfigured ? "إعدادات متوفرة — يحتاج تحقق إرسال" : "يحتاج إعداد البريد"],
+              ["النشر اليدوي في X", integrations.twitterConfigured ? "مفعّل بالإعدادات — يحتاج تحقق" : "يحتاج اعتماد الربط"],
+            ].map(([name,value])=><div key={name} className="rounded-lg border p-3"><p className="font-medium text-sm">{name}</p><p className="text-xs text-muted-foreground mt-1">{value}</p></div>)}
+          </CardContent>
+        </Card>}
         <div className="flex items-center gap-4">
           <Link href="/admin">
             <button className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors">

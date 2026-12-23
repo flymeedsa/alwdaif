@@ -27,6 +27,8 @@ HANDLERS = [
     "input-validation.php",
     "admin-content.php",
     "commerce-api.php",
+    "cv-analysis.php",
+    "twitter-api.php",
     "community-auth.php",
     "community-api.php",
     "support-api.php",

@@ -77,10 +77,10 @@ export function setupAdminFetchInterceptor(): void {
       }
       if (token || communityToken) {
         const headers = requestHeaders(input, init);
-        if (token && !headers.has("x-admin-token")) {
+        if (token && !headers.has("x-admin-token") && !headers.has("x-community-token")) {
           headers.set("x-admin-token", token);
         }
-        if (communityToken && !headers.has("x-community-token")) headers.set("x-community-token", communityToken);
+        if (communityToken && !headers.has("x-community-token") && !headers.has("x-admin-token")) headers.set("x-community-token", communityToken);
         return originalFetch(input, { credentials: "include", ...init, headers });
       }
     }

@@ -2,11 +2,68 @@ import AdminLayout from "@/components/admin/AdminLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { adminFetch } from "@/lib/adminAuth";
 import { Link } from "wouter";
 import {
   ShoppingCart, Package, BarChart3, ArrowLeft, Clock, AlertTriangle,
 } from "lucide-react";
+
+function BankTransferSettings() {
+  const { data, refetch, isError } = useQuery<{ available: boolean; managedByServer: boolean } | null>({
+    queryKey: ["/api/admin/store/bank-transfer"],
+    queryFn: async () => {
+      const res = await adminFetch("/api/admin/store/bank-transfer");
+      if (res.status === 403 || res.status === 401) return null;
+      if (!res.ok) throw new Error("تعذر قراءة إعدادات التحويل");
+      return res.json();
+    },
+    retry: false,
+  });
+  const [bank, setBank] = useState({ bankName: "", accountHolder: "", accountNumber: "", iban: "" });
+  const [confirmed, setConfirmed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [open, setOpen] = useState(false);
+  if (isError) return <Card><CardContent className="pt-4 text-sm text-destructive">تعذر التحقق من إعدادات التحويل البنكي.</CardContent></Card>;
+  if (!data) return null;
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!confirmed || saving) return;
+    setSaving(true); setMessage("");
+    try {
+      const res = await adminFetch("/api/admin/store/bank-transfer", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...bank, confirmed }) });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.message || "تعذر حفظ الإعدادات");
+      setMessage("تم اعتماد بيانات التحويل."); setBank({ bankName: "", accountHolder: "", accountNumber: "", iban: "" }); setConfirmed(false); setOpen(false); await refetch();
+    } catch (e) { setMessage(e instanceof Error ? e.message : "تعذر حفظ الإعدادات"); }
+    finally { setSaving(false); }
+  }
+  return <Card dir="rtl">
+    <CardHeader><CardTitle className="text-base">إعدادات التحويل البنكي</CardTitle></CardHeader>
+    <CardContent className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Badge variant={data.available ? "default" : "destructive"}>{data.available ? "التحويل البنكي مفعّل" : "التحويل البنكي غير مفعّل"}</Badge>
+        {!data.managedByServer && <Button variant="outline" onClick={() => setOpen(!open)}>{open ? "إلغاء" : data.available ? "تحديث بيانات التحويل" : "إعداد بيانات التحويل"}</Button>}
+      </div>
+      {data.managedByServer && <p className="text-sm text-muted-foreground">بيانات التحويل تدار من إعدادات الخادم الخاصة.</p>}
+      {open && <form onSubmit={save} className="space-y-4">
+        <p className="text-sm text-muted-foreground">اعتمد فقط الحساب البنكي المخصص لاستلام مدفوعات المنصة. تحديث البيانات يغير وجهة التحويل للطلبات الجديدة.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([["bankName","اسم البنك"],["accountHolder","اسم صاحب الحساب"],["accountNumber","رقم الحساب"],["iban","الآيبان السعودي"]] as const).map(([key,label]) => <div key={key} className="space-y-1">
+            <Label htmlFor={"bank-"+key}>{label}</Label><Input id={"bank-"+key} required maxLength={200} dir={key === "iban" || key === "accountNumber" ? "ltr" : "rtl"} value={bank[key]} onChange={e => { setBank(prev => ({ ...prev, [key]: e.target.value })); setConfirmed(false); }} autoComplete="off" />
+          </div>)}
+        </div>
+        <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} className="mt-1" />أؤكد أن الحساب صحيح ومملوك للجهة المستلمة للمدفوعات.</label>
+        <Button type="submit" disabled={!confirmed || saving}>{saving ? "جارٍ الحفظ..." : "اعتماد بيانات التحويل"}</Button>
+      </form>}
+      {message && <p role="status" className="text-sm">{message}</p>}
+    </CardContent>
+  </Card>;
+}
 
 export default function AdminStoreHub() {
   const { data: ordersData = [] } = useQuery<any[]>({
@@ -133,6 +190,7 @@ export default function AdminStoreHub() {
           ))}
         </div>
 
+        <BankTransferSettings />
         {/* آخر الطلبات قيد المراجعة */}
         <Card className="bg-card border-border">
           <CardHeader className="pb-3 border-b border-border">

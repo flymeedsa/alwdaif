@@ -98,9 +98,9 @@ export default function AdminTwitter() {
   const [isPublishing, setIsPublishing] = useState(false);
 
   const { data: status } = useQuery<TwitterStatus>({
-    queryKey: ["/api/twitter/status"],
+    queryKey: ["/api/admin/twitter/status"],
     queryFn: async () => {
-      const res = await fetch("/api/twitter/status", { credentials: "include" });
+      const res = await fetch("/api/admin/twitter/status", { credentials: "include" });
       if (!res.ok) throw new Error("Failed");
       return res.json();
     },
@@ -108,18 +108,18 @@ export default function AdminTwitter() {
   });
 
   const { data: settings, isLoading: settingsLoading } = useQuery<TwitterSettings>({
-    queryKey: ["/api/twitter/settings"],
+    queryKey: ["/api/admin/twitter/settings"],
     queryFn: async () => {
-      const res = await fetch("/api/twitter/settings", { credentials: "include" });
+      const res = await fetch("/api/admin/twitter/settings", { credentials: "include" });
       if (!res.ok) throw new Error("Failed");
       return res.json();
     },
   });
 
   const { data: posts = [], isLoading: postsLoading } = useQuery<TwitterPost[]>({
-    queryKey: ["/api/twitter/posts"],
+    queryKey: ["/api/admin/twitter/posts"],
     queryFn: async () => {
-      const res = await fetch("/api/twitter/posts?limit=50", { credentials: "include" });
+      const res = await fetch("/api/admin/twitter/posts?limit=50", { credentials: "include" });
       if (!res.ok) throw new Error("Failed");
       return res.json();
     },
@@ -127,7 +127,7 @@ export default function AdminTwitter() {
 
   const saveSettingsMutation = useMutation({
     mutationFn: async (data: Partial<TwitterSettings>) => {
-      const res = await fetch("/api/twitter/settings", {
+      const res = await fetch("/api/admin/twitter/settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -137,8 +137,8 @@ export default function AdminTwitter() {
       return res.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/twitter/settings"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/twitter/status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/twitter/settings"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/twitter/status"] });
       toast({ title: "✅ تم حفظ الإعدادات" });
     },
     onError: () => toast({ title: "❌ فشل الحفظ", variant: "destructive" }),
@@ -159,7 +159,7 @@ export default function AdminTwitter() {
     setIsPreviewing(true);
     setPreviewText(null);
     try {
-      const res = await fetch(`/api/twitter/preview?contentType=${previewType}&contentId=${previewId}`, {
+      const res = await fetch(`/api/admin/twitter/preview?contentType=${previewType}&contentId=${previewId}`, {
         credentials: "include",
       });
       const data = await res.json();
@@ -180,7 +180,7 @@ export default function AdminTwitter() {
     if (!previewId) return;
     setIsPublishing(true);
     try {
-      const res = await fetch("/api/twitter/publish", {
+      const res = await fetch("/api/admin/twitter/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -193,8 +193,8 @@ export default function AdminTwitter() {
       const data = await res.json();
       if (data.success) {
         toast({ title: "✅ تم النشر في X بنجاح" });
-        queryClient.invalidateQueries({ queryKey: ["/api/twitter/posts"] });
-        queryClient.invalidateQueries({ queryKey: ["/api/twitter/status"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/admin/twitter/posts"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/admin/twitter/status"] });
         setPreviewText(null);
         setCustomText("");
         setPreviewId("");
@@ -262,9 +262,9 @@ export default function AdminTwitter() {
           <div className="flex items-center gap-3 p-4 bg-yellow-50 dark:bg-yellow-950/30 border border-yellow-200 dark:border-yellow-800 rounded-lg text-sm">
             <AlertTriangle className="h-5 w-5 text-yellow-600 shrink-0" />
             <div>
-              <p className="font-medium text-yellow-800 dark:text-yellow-300">مفاتيح X API غير مضبوطة</p>
+              <p className="font-medium text-yellow-800 dark:text-yellow-300">تكامل X غير معتمد للنشر الفعلي</p>
               <p className="text-yellow-700 dark:text-yellow-400 mt-0.5">
-                أضف المتغيرات في إعدادات Cloudways الآمنة: TWITTER_API_KEY, TWITTER_API_SECRET, TWITTER_ACCESS_TOKEN, TWITTER_ACCESS_TOKEN_SECRET
+                اضبط رمز وصول المستخدم في إعدادات الخادم الخاصة، واعتمد النشر اليدوي بعد التحقق من الربط. النشر التلقائي يحتاج تكاملاً منفصلاً.
               </p>
             </div>
           </div>
@@ -393,7 +393,7 @@ export default function AdminTwitter() {
               <CardHeader><CardTitle className="text-base">نشر يدوي</CardTitle></CardHeader>
               <CardContent className="space-y-4">
                 {!status?.configured && (
-                  <p className="text-sm text-destructive">مفاتيح X API غير مضبوطة — لا يمكن النشر</p>
+                  <p className="text-sm text-destructive">تكامل X غير معتمد للنشر الفعلي — لا يمكن النشر</p>
                 )}
 
                 <div className="grid grid-cols-2 gap-4">
@@ -467,7 +467,7 @@ export default function AdminTwitter() {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">سجل المنشورات</CardTitle>
-                <Button variant="ghost" size="sm" onClick={() => queryClient.invalidateQueries({ queryKey: ["/api/twitter/posts"] })}>
+                <Button variant="ghost" size="sm" onClick={() => queryClient.invalidateQueries({ queryKey: ["/api/admin/twitter/posts"] })}>
                   <RefreshCw className="h-4 w-4" />
                 </Button>
               </CardHeader>
@@ -543,7 +543,7 @@ export default function AdminTwitter() {
 
                 <div className="space-y-3">
                   <h3 className="font-medium">المتغيرات المطلوبة في Cloudways</h3>
-                  {["TWITTER_API_KEY", "TWITTER_API_SECRET", "TWITTER_ACCESS_TOKEN", "TWITTER_ACCESS_TOKEN_SECRET"].map((key) => (
+                  {["TWITTER_USER_ACCESS_TOKEN (OAuth 2.0 user context)", "twitter_manual_enabled (private configuration)"].map((key) => (
                     <div key={key} className="flex items-center gap-2 p-2 bg-muted rounded font-mono text-sm" dir="ltr">
                       <span className="text-green-600">$</span>
                       <span>{key}</span>

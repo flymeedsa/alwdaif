@@ -72,7 +72,7 @@ await check('smart ad returns the edited ad object and excludes deleted ads',asy
  assert.equal(r.status,201);const id=r.data.id,path='/api/admin/ads/'+id;
  try{
   assert.equal((await req(path,admin,false,{title:'QA edited ad'},'PATCH')).status,200);
-  const ad=(await req('/api/ads/smart')).data;assert.ok(ad&&!Array.isArray(ad));assert.equal(ad.id,id);assert.equal(ad.title,'QA edited ad');
+  const ad=(await req('/api/ads/smart')).data;assert.ok(ad&&!Array.isArray(ad));assert.equal(ad.id,id);assert.equal(ad.title,'QA edited ad'); assert.equal((await req(path,admin,false,{linkUrl:'#'},'PATCH')).status,200); assert.equal((await req('/api/ads/smart')).data.linkUrl,null); assert.equal((await req(path,admin,false,{linkUrl:'/store/services/nonexistent-qa'},'PATCH')).status,200); assert.equal((await req('/api/ads/smart')).data.linkUrl,null);
  }finally{assert.equal((await req(path,admin,false,undefined,'DELETE')).status,200)}
  assert.ok(!(await req('/api/admin/ads',admin)).data.some(x=>x.id===id));
  assert.notEqual((await req('/api/ads/smart')).data?.id,id);

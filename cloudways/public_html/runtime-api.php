@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/public-content-queries.php';
 require_once __DIR__ . '/input-validation.php';
+require_once __DIR__ . '/cv-analysis.php';
 
 /**
  * Cloudways-native routes that do not fit the small CRUD handlers.
@@ -48,6 +49,15 @@ try {
         ? json_decode(file_get_contents('php://input') ?: '{}', true)
         : [];
     if (!is_array($body)) $body = [];
+
+    if ($runtimePath === '/api/admin/settings/integrations' && $runtimeMethod === 'GET') {
+        $runtimeJson(200, [
+            'cvAnalysis' => alwdaifCvAvailable($runtimeConfig),
+            'cvKeyConfigured' => trim((string)($runtimeConfig['openai_api_key']??getenv('OPENAI_API_KEY')?:''))!=='',
+            'emailConfigured' => !empty($runtimeConfig['resend_api_key']??getenv('RESEND_API_KEY')) && !empty($runtimeConfig['resend_from']??getenv('RESEND_FROM')) && function_exists('curl_init'),
+            'twitterConfigured' => ($runtimeConfig['twitter_manual_enabled']??false)===true && !empty($runtimeConfig['twitter_user_access_token']??getenv('TWITTER_USER_ACCESS_TOKEN')) && function_exists('curl_init'),
+        ]); return true;
+    }
 
     if (in_array($runtimePath, ['/api/homepage-settings', '/api/admin/homepage-settings', '/api/admin/site-settings'], true)) {
         $homepageSettings = $runtimePath !== '/api/admin/site-settings';
@@ -286,6 +296,7 @@ try {
         $statement = $runtimePdo->prepare('SELECT * FROM `services` WHERE `slug`=? AND `is_active`=1 LIMIT 1');
         $statement->execute([urldecode($match[1])]); $row = $statement->fetch();
         if ($row && isset($row['variants'])) $row['variants'] = $runtimeDecode($row['variants']);
+        if ($row && $row['slug']==='cv-analysis-credits') $row['available']=alwdaifCvAvailable($runtimeConfig);
         $runtimeJson($row ? 200 : 404, $row ? $runtimeCamel($row) : ['message' => 'الخدمة غير موجودة']); return true;
     }
     if (preg_match('#^/api/organizations/(\d+)/jobs$#', $runtimePath, $match) === 1 && $runtimeMethod === 'GET') {
@@ -372,6 +383,14 @@ try {
     }
     if ($runtimePath === '/api/ads/smart' && $runtimeMethod === 'GET') {
         $ad = $runtimePdo->query('SELECT * FROM `ads` WHERE `is_active`=1 AND `deleted_at` IS NULL ORDER BY `priority` DESC, RAND() LIMIT 1')->fetch();
+        if ($ad) {
+            $url=trim((string)($ad['link_url']??''));
+            if ($url===''||$url==='#'||preg_match('/[\x00-\x20\\\\]/',$url)||(!str_starts_with($url,'/')&&!preg_match('#^https?://#i',$url))||str_starts_with($url,'//')) $ad['link_url']=null;
+            elseif(preg_match('#^/store/services/([^/?\#]+)$#',$url,$m)){
+                $q=$runtimePdo->prepare('SELECT 1 FROM services WHERE slug=? AND is_active=1');$q->execute([urldecode($m[1])]);
+                if(!$q->fetchColumn()||($m[1]==='cv-analysis-credits'&&!alwdaifCvAvailable($runtimeConfig)))$ad['link_url']=null;
+            }
+        }
         $runtimeJson(200, $ad === false ? null : $runtimeCamel($ad)); return true;
     }
     if (preg_match('#^/api/announcements/(\d+)$#', $runtimePath, $match) === 1 && $runtimeMethod === 'GET') {
@@ -462,11 +481,10 @@ try {
     }
     if ($runtimePath === '/api/cv-analysis/usage' && $runtimeMethod === 'GET') {
         $mid = $requireMember(); $statement = $runtimePdo->prepare('SELECT cv_analysis_used,cv_analysis_paid_credits,cv_analysis_paid_credits_expires_at FROM community_members WHERE id=?');$statement->execute([$mid]);$r=$statement->fetch();
-        $expired=$r['cv_analysis_paid_credits_expires_at']!==null&&(int)$r['cv_analysis_paid_credits_expires_at']<=$now;
-        $runtimeJson(200,['available'=>false,'freeUsed'=>(int)$r['cv_analysis_used'],'freeLimit'=>10,'paidCredits'=>$expired?0:(int)$r['cv_analysis_paid_credits'],'expiresAt'=>$r['cv_analysis_paid_credits_expires_at'],'isExpired'=>$expired]);return true;
+        $runtimeJson(200,alwdaifCvUsage($r,$now,alwdaifCvAvailable($runtimeConfig)));return true;
     }
-    if(preg_match('#^/api/(jobs|employer-jobs)/\d+/analyze-cv$#',$runtimePath)&&$runtimeMethod==='POST'){
-        $runtimeJson(503,['message'=>'خدمة تحليل السيرة الذاتية غير متاحة مؤقتاً. لم يتم خصم أي رصيد.']);return true;
+    if(preg_match('#^/api/(jobs|employer-jobs)/(\d+)/analyze-cv$#',$runtimePath,$m)&&$runtimeMethod==='POST'){
+        return alwdaifCvAnalyze($runtimePdo,$runtimeConfig,$requireMember(),$m[1],(int)$m[2],$runtimeJson);
     }
 
     return false;

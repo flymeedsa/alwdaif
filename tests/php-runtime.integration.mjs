@@ -32,6 +32,17 @@ await check('anonymous admin list rejected',async()=>assert.equal((await request
 await check('tampered admin token rejected',async()=>assert.equal((await request('GET','/api/admin/jobs',undefined,admin+'x')).status,401));
 await check('editor can read jobs',async()=>assert.equal((await request('GET','/api/admin/jobs',undefined,editor)).status,200));
 await check('editor cannot read credential settings',async()=>assert.equal((await request('GET','/api/admin/site-settings',undefined,editor)).status,403));
+await check('X integration is authenticated, settings readable and real publishing blocked without configuration',async()=>{
+ const root='/api/admin/twitter';
+ assert.equal((await request('GET',root+'/status')).status,401);
+ assert.equal((await request('GET',root+'/status',undefined,editor)).status,403);
+ const status=await request('GET',root+'/status',undefined,admin);assert.equal(status.status,200);assert.equal(status.data.configured,false);
+ const settings=await request('GET',root+'/settings',undefined,admin);assert.equal(settings.status,200);assert.equal(typeof settings.data.enabled,'boolean');
+ assert.equal((await request('PUT',root+'/settings',{autoBlog:true},admin)).status,409);
+ assert.equal((await request('PUT',root+'/settings',{rateLimitPerHour:6},admin)).status,200);
+ assert.equal((await request('GET',root+'/posts',undefined,admin)).status,200);
+ assert.equal((await request('GET',root+'/preview?contentType=blog&contentId=999999999',undefined,admin)).status,404);
+});
 await check('editor cannot elevate role',async()=>assert.equal((await request('PATCH','/api/admin/admins/2',{role:'super'},editor)).status,403));
 await check('super_admin staff can administer jobs and save permissions', async () => {
   const created = await request('POST', '/api/admin/admins', {
@@ -198,7 +209,27 @@ if(member){
   assert.equal((await request('GET','/api/store/bank-transfer')).status,401);
   const authorized=await request('GET','/api/store/bank-transfer',undefined,member,true);
   assert.equal(authorized.status,200);assert.equal(authorized.data.available,true);
-  assert.equal(authorized.data.bank.accountNumber,'QA-NONPAYABLE');
+  assert.equal(authorized.data.bank.bankName,'QA TEST ONLY');
+ });
+ await check('bank settings are super-only, require explicit confirmation and validate the IBAN checksum',async()=>{
+  const path='/api/admin/store/bank-transfer';
+  assert.equal((await request('GET',path,undefined,editor)).status,403);
+  const before=await request('GET',path,undefined,admin);assert.equal(before.status,200);assert.equal(before.data.available,true);assert.equal(before.data.bank,undefined);
+  const fixture={bankName:'QA TEST ONLY',accountHolder:'QA TEST ONLY',accountNumber:'0'.repeat(18),iban:'SA'+'0'.repeat(22)};
+  assert.equal((await request('PUT',path,{...fixture,confirmed:false},admin)).status,400);
+  assert.equal((await request('PUT',path,{...fixture,confirmed:true},admin)).status,400);
+  // Synthetic, non-payable bank code 00 and all-zero account; derive the check digits.
+  const bban='0'.repeat(20),check=String(98-Number(BigInt(bban+'281000')%97n)).padStart(2,'0');
+  const valid={...fixture,iban:'SA'+check+bban,confirmed:true};
+  assert.equal((await request('PUT',path,valid,admin)).status,200);
+  const buyer=await request('GET','/api/store/bank-transfer',undefined,member,true);
+  assert.equal(buyer.data.bank.iban,valid.iban);
+ });
+ await check('disabled CV provider refuses upload without using member credits',async()=>{
+  const before=await request('GET','/api/cv-analysis/usage',undefined,member,true);assert.equal(before.status,200);assert.equal(before.data.available,false);
+  assert.equal((await request('POST','/api/jobs/1/analyze-cv',{})).status,401);
+  const result=await request('POST','/api/jobs/1/analyze-cv',{},member,true);assert.equal(result.status,503);
+  const after=await request('GET','/api/cv-analysis/usage',undefined,member,true);assert.deepEqual(after.data,before.data);
  });
  await check('order price and product name are authoritative server data',async()=>{
   const slug='qa-service-'+suffix;
@@ -259,7 +290,7 @@ await check('receipt uploads remain private to the owner and authorized order st
   const other = otherRegistration.data.token;
   const form = new FormData();
   form.set('file', new Blob([png], { type: 'image/png' }), 'receipt.png');
-  const upload = await fetch(base + '/api/media/upload', { method: 'POST', headers: { 'X-Community-Token': owner }, body: form });
+  const upload = await fetch(base + '/api/media/upload', { method: 'POST', headers: { 'X-Community-Token': owner, 'X-Admin-Token': admin }, body: form });
   assert.equal(upload.status, 200);
   const { url } = await upload.json();
   assert.match(url, /^\/api\/private-uploads\/member-/);

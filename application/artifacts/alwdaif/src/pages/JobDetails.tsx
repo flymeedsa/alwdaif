@@ -100,6 +100,7 @@ export default function JobDetails() {
   const isLoggedIn = !!authData?.authenticated;
 
   const [cvFile, setCvFile] = useState<File | null>(null);
+  const [cvConsent, setCvConsent] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<{
     matchPercentage: number;
@@ -147,7 +148,7 @@ export default function JobDetails() {
   }, [isLoggedIn]);
 
   async function handleAnalyzeCV() {
-    if (!cvFile || !jobId) return;
+    if (!cvFile || !jobId || !cvConsent) return;
     if (analysisUsage?.available === false) {
       setAnalysisError("خدمة التحليل غير متاحة مؤقتاً، لن يتم خصم أي رصيد.");
       return;
@@ -158,6 +159,7 @@ export default function JobDetails() {
     try {
       const formData = new FormData();
       formData.append("cv", cvFile);
+      formData.append("consent", "true");
       const token = getCommunityToken();
       const headers: Record<string, string> = {};
       if (token) headers["X-Community-Token"] = token;
@@ -687,7 +689,7 @@ export default function JobDetails() {
                           >
                             <input
                               type="file"
-                              accept=".pdf,.doc,.docx,image/jpeg,image/jpg,image/png,image/webp,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                              accept=".pdf,.docx,image/jpeg,image/png,image/webp,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                               className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                               onChange={(e) => setCvFile(e.target.files?.[0] || null)}
                               data-testid="input-cv-upload-inline"
@@ -714,10 +716,10 @@ export default function JobDetails() {
                               <AlertCircle className="w-3.5 h-3.5 shrink-0" />{analysisError}
                             </div>
                           )}
-                          <Button className="w-full h-10 font-black text-sm rounded-xl" disabled={!cvFile || analyzing} onClick={handleAnalyzeCV} data-testid="button-analyze-cv">
+                          <Button className="w-full h-10 font-black text-sm rounded-xl" disabled={!cvFile || !cvConsent || analyzing} onClick={handleAnalyzeCV} data-testid="button-analyze-cv">
                             {analyzing ? <><Loader2 className="w-3.5 h-3.5 animate-spin ml-1.5" />جارٍ التحليل...</> : <><Zap className="w-3.5 h-3.5 ml-1.5" />حلّل مدى توافقي</>}
                           </Button>
-                          <p className="text-center text-[11px] text-muted-foreground">السيرة لا تُحفظ — تُقرأ مرة واحدة وتُحذف فوراً</p>
+                          <label className="flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={cvConsent} onChange={e => setCvConsent(e.target.checked)} className="mt-0.5" />أوافق على إرسال الملف إلى مزود الذكاء الاصطناعي OpenAI لتحليل التوافق المهني. لا تحفظ المنصة الملف ضمن سجل التحليل. الحد الأقصى 5 ميجابايت.</label>
                         </div>
                       ) : (
                         <div className="space-y-4">
@@ -805,12 +807,12 @@ export default function JobDetails() {
                               </div>
                               <div className="flex-1 min-w-0">
                                 <p className="font-black text-foreground text-xs mb-0.5">
-                                  {!analysisResult.atsCompatible ? "سيرتك غير متوافقة مع ATS — حسّنها الآن" : "رفع نسبة توافقك فوق 90%؟"}
+                                  {!analysisResult.atsCompatible ? "سيرتك غير متوافقة مع ATS — حسّنها الآن" : "هل ترغب في تحسين سيرتك الذاتية؟"}
                                 </p>
-                                <p className="text-[11px] text-muted-foreground leading-relaxed">احصل على سيرة ذاتية احترافية متوافقة مع ATS ومصمَّمة خصيصاً لتناسب هذه الوظيفة.</p>
+                                <p className="text-[11px] text-muted-foreground leading-relaxed">استعرض الخدمات المتاحة للمساعدة في تطوير مسارك المهني.</p>
                               </div>
-                              <Link href="/store/services/cv-atc" className="shrink-0">
-                                <Button size="sm" className="h-8 px-3 text-xs font-black rounded-lg">اطلب الخدمة</Button>
+                              <Link href="/store/services" className="shrink-0">
+                                <Button size="sm" className="h-8 px-3 text-xs font-black rounded-lg">استعرض الخدمات</Button>
                               </Link>
                             </div>
                           )}

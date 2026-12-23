@@ -244,7 +244,7 @@ export default function ServiceDetails() {
     );
   }
 
-  if (slug === "cv-analysis-credits") {
+  if (slug === "cv-analysis-credits" && service?.available !== true) {
     return <Layout><div className="text-center py-24 px-4">
       <Package className="h-16 w-16 mx-auto text-muted-foreground/30 mb-4" />
       <h1 className="text-2xl font-bold mb-3">خدمة تحليل السيرة الذاتية غير متاحة مؤقتاً</h1>

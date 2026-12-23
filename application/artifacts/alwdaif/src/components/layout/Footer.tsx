@@ -1,5 +1,5 @@
 import { Link } from "wouter";
-import { Youtube, Twitter, Music2, Send } from "lucide-react";
+import { Twitter, Send } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import type { Page } from "@shared/schema";
 
@@ -53,22 +53,6 @@ export default function Footer() {
               data-testid="link-social-twitter"
             >
               <Twitter className="h-5 w-5" />
-            </a>
-            <a
-              href="#"
-              className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-colors"
-              aria-label="تيك توك"
-              data-testid="link-social-tiktok"
-            >
-              <Music2 className="h-5 w-5" />
-            </a>
-            <a
-              href="#"
-              className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-colors"
-              aria-label="يوتيوب"
-              data-testid="link-social-youtube"
-            >
-              <Youtube className="h-5 w-5" />
             </a>
           </div>
         </div>

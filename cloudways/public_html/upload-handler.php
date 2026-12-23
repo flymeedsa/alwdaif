@@ -55,6 +55,7 @@ if ($isUploadWrite || $privateRead) {
         $uploadAdmin = alwdaifAdminIdentity($uploadPdo, $config, $header);
         $uploadMember = $uploadPath === '/api/admin/upload' ? null : alwdaifMemberIdentity($uploadPdo, $memberToken);
         if (!$uploadAdmin && !$uploadMember) { $sendUploadJson(401, ['message'=>'غير مصرح']); return true; }
+        if ($isUploadWrite && $uploadPath === '/api/media/upload' && $uploadMember) $uploadAdmin = null;
         if ($isUploadWrite && $uploadAdmin && !alwdaifAdminMayUpload($uploadAdmin)) { $sendUploadJson(403, ['message'=>'Forbidden']); return true; }
     } catch (Throwable $error) {
         error_log('Cloudways upload auth error: ' . $error->getMessage());
